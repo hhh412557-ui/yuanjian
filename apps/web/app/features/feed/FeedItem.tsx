@@ -23,11 +23,13 @@ export interface FeedItemProps {
   onOpen?: (id: string) => void;
   /** Show category and tags under the text (全部动态, topics, search). */
   showTags?: boolean;
+  /** Show the category as a prominent topic badge in the metadata row. */
+  showTopicBadge?: boolean;
   /** The time the item sits at in its list; phones show it in the source line (desktop: on the rail). */
   at?: string;
 }
 
-export const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, at }: FeedItemProps) {
+export const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, showTopicBadge = false, at }: FeedItemProps) {
   const isX = item.channel === "x" && !!item.x;
   const open = () => {
     rememberPreview(item);
@@ -39,6 +41,15 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
   return (
     <article className="relative min-w-0 lg:card lg:card-hover lg:px-[18px] lg:pb-[14px] lg:pt-[15px]" data-item-id={item.id}>
       <header className="flex min-h-[22px] items-center gap-1.5 text-[12.5px] leading-[18px] text-ink-4 lg:min-h-[18px] lg:gap-2">
+        {showTopicBadge && item.category && (
+          <Link
+            to={`/all?category=${item.category}`}
+            aria-label={`按主题筛选：${CATEGORY_LABELS[item.category]}`}
+            className="inline-flex h-[20px] max-w-[132px] shrink-0 items-center truncate rounded-full border border-accent/25 bg-accent-soft px-2.5 text-[11px] font-medium leading-none text-accent transition-colors hover:border-accent/45 hover:bg-accent/15 lg:max-w-none"
+          >
+            {CATEGORY_LABELS[item.category]}
+          </Link>
+        )}
         <SourceLine item={item} className="text-ink-4" />
         {at && (
           <time dateTime={at} className="mono shrink-0 text-[12px] lg:hidden">
@@ -84,9 +95,9 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
       {isX && item.x!.quoted?.text && <QuotedLine quoted={item.x!.quoted} />}
       {!isX && item.cover && <CardCover cover={item.cover} className="mt-2.5 lg:mt-3" />}
 
-      {(tags.length > 0 || (showTags && item.category)) && (
+      {(tags.length > 0 || (showTags && item.category && !showTopicBadge)) && (
         <div className="relative z-10 mt-2 hidden flex-wrap gap-x-2.5 gap-y-1 text-[12px] text-ink-4 lg:flex">
-          {showTags && item.category && (
+          {showTags && item.category && !showTopicBadge && (
             <Link to={`/all?category=${item.category}`} className="hover:text-accent">
               {CATEGORY_LABELS[item.category]}
             </Link>
