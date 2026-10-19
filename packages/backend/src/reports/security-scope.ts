@@ -10,15 +10,15 @@ export function traceableSource(url: string): boolean {
 }
 /** Status is a quoted source claim, never an inferred verification or an invented remedy. */
 export function securityContext(item: { title: string; summary: string | null; sourceUrl: string; sourceText?: string | null }): SecurityContext {
-  const sentences = (item.sourceText ?? "").split(/(?<=[。！？!?])|\n+/).map(s => s.trim()).filter(Boolean);
+  const sentences = (item.sourceText ?? "").split(/(?<=[。！？!?])|(?<=\.)\s+(?=[A-Z])|\n+/).map(s => s.trim()).filter(Boolean);
   const pick = (pattern: RegExp) => {
-    const sentence = sentences.find(s => pattern.test(s) && !/尚未|未发现|未被|并未|未曾|不曾|未见|没有证据|暂无证据|未确认|尚无|not (?:yet )?(?:known|confirmed|observed)|not (?:being )?actively|no (?:evidence|known)|could|may be|可能|或将|预计/iu.test(s));
+    const sentence = sentences.find(s => pattern.test(s) && !/尚未|未发现|未被|并未|未曾|不曾|未见|没有证据|暂无证据|未确认|尚无|not (?:yet )?(?:known|confirmed|observed)|not (?:being )?actively|not (?:been )?exploited|no (?:evidence|known)|could|may be|可能|或将|预计/iu.test(s));
     if (!sentence) return undefined;
     const at = sentence.search(pattern);
     const start = Math.max(0, at - 60);
     return `${start ? "…" : ""}${sentence.slice(start, start + 240)}${sentence.length > start + 240 ? "…" : ""}`;
   };
-  const exploitation = pick(/已(?:遭|被|经)?(?:广泛)?(?:利用|攻击)|在野利用|actively exploited|exploited in the wild|known exploited/iu);
+  const exploitation = pick(/已(?:遭|被|经)?(?:广泛)?(?:利用|攻击)|在野利用|actively exploited|exploited in the wild|exploited (?:this|the) vulnerability as a zero.day|known exploited/iu);
   const patch = pick(/(?:已(?:经)?(?:发布|提供).{0,20}(?:补丁|修复)|补丁已|修复版本已|已修复.{0,20}漏洞|patch(?:es)? (?:is |are |now )?(?:available|released)|has released[^。！？]*?(?:patch|fix))/iu);
   const signals = [
     ...(exploitation ? [{ label: "来源报告已被利用", evidence: exploitation.slice(0, 260), sourceUrl: item.sourceUrl }] : []),

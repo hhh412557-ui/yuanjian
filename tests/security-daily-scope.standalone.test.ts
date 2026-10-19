@@ -19,3 +19,15 @@ test("status quotes source material only; negatives and speculative claims never
   assert.equal(real.signals.length, 2);
   assert.ok(real.signals.every(s => s.sourceUrl === base.sourceUrl));
 });
+
+test("English source sentences keep observed zero-day evidence separate from later speculation", () => {
+  const sourceText = "During an incident response engagement, Mandiant identified evidence that ARMORY CASTLE exploited this vulnerability as a zero-day, in late August 2026. Organizations should prepare for potential widespread exploitation and may be targeted following disclosure.";
+  const result = securityContext({ title: "事件摘要", summary: null, sourceUrl: "https://cloud.google.com/blog/topics/threat-intelligence/armory-castle-exploits-beyondtrust/", sourceText });
+  assert.equal(result.signals.length, 1);
+  assert.equal(result.signals[0]!.label, "来源报告已被利用");
+  assert.match(result.signals[0]!.evidence, /exploited this vulnerability as a zero-day/);
+  assert.doesNotMatch(result.signals[0]!.evidence, /may be targeted/);
+  assert.match(result.action, /优先核对/);
+  const negative = securityContext({ title: "Advisory", summary: null, sourceUrl: "https://example.org/advisory", sourceText: "The actor has not exploited this vulnerability as a zero-day." });
+  assert.equal(negative.signals.length, 0);
+});
