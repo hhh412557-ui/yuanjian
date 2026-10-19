@@ -1,3 +1,4 @@
+import type { DailyKind } from "@yuanjian/contracts/reports";
 import { config } from "../config.ts";
 import { serverModules } from "../modules.ts";
 
@@ -6,7 +7,7 @@ import { serverModules } from "../modules.ts";
 export const siteUrl = (path: string): string => `${config.siteUrl}${path}`;
 export const itemUrl = (id: string): string => siteUrl(`/items/${id}`);
 export const storyUrl = (publicId: string): string => siteUrl(`/story/${publicId}`);
-export const dailyUrl = (date: string): string => siteUrl(`/daily/${date}`);
+export const dailyUrl = (date: string, kind: DailyKind = "daily"): string => siteUrl(`/${kind}/${date}`);
 export const periodUrl = (kind: "weekly" | "monthly", key: string): string => siteUrl(`/${kind}/${key}`);
 
 /** Where v1 links stories: the site, unless a module names another origin for now (ServerModule.storyOrigin). */

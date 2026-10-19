@@ -15,8 +15,9 @@ import { TOPIC_GROUPS, TOPICS, topicPageCounts } from "./topics.ts";
  */
 export async function loadLlmsAvailability() {
   const [[row], counts, extra] = await Promise.all([
-    sql<{ hasDailies: boolean; hasWeekly: boolean; hasMonthly: boolean }[]>`
+    sql<{ hasDailies: boolean; hasSecurityDailies?: boolean; hasWeekly: boolean; hasMonthly: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM reports WHERE kind = 'daily') AS "hasDailies",
+             EXISTS (SELECT 1 FROM reports WHERE kind = 'security-daily') AS "hasSecurityDailies",
              EXISTS (SELECT 1 FROM reports WHERE kind = 'weekly') AS "hasWeekly",
              EXISTS (SELECT 1 FROM reports WHERE kind = 'monthly') AS "hasMonthly"`,
     topicPageCounts(new Date()),
@@ -41,7 +42,7 @@ export async function loadLlmsAvailability() {
 }
 
 export function llmsTxt(opts: {
-  hasDailies: boolean; hasWeekly: boolean; hasMonthly: boolean;
+  hasDailies: boolean; hasSecurityDailies?: boolean; hasWeekly: boolean; hasMonthly: boolean;
   topics: Array<{ slug: string; name: string; definition: string }>;
   /** Every MCP tool, the engine's and the modules'. */
   tools: string[];
@@ -72,7 +73,8 @@ export function llmsTxt(opts: {
   lines.push(...opts.modules.ways);
   lines.push(`- [MCP Server](${u("/api/mcp")}): 远程 Streamable HTTP，版本 ${v}；提供 ${opts.tools.join("、")} ${opts.tools.length} 个只读工具，和给 Agent 的使用说明里的能力一一对应、回答同源`);
   lines.push(rss("精选摘要 RSS（推荐）", "selected"), rss("精选全文 RSS（按需）", "selected-full"), rss("全部动态 RSS", "all"));
-  if (opts.hasDailies) lines.push(rss("日报 RSS", "daily"));
+  if (opts.hasDailies) lines.push(rss("AI 日报 RSS", "daily"));
+  if (opts.hasSecurityDailies) lines.push(rss("网安日报 RSS", "security-daily"), page("网安日报", "/security-daily", "最新已发布的网安日报"), page("网安日报 API", "/api/v1/dailies/latest?topic=security", "使用 topic=security；缺期不换刊"));
   if (opts.hasWeekly) lines.push(`- [周报 RSS](${u("/feed/weekly.xml")}): ${EDITION_WHEN.weekly}（北京时间）发布的周报，每期附总述和按栏目分好的${REPORTS.entry.noun}目录，保留最近 12 期。`);
   if (opts.hasMonthly) lines.push(`- [月报 RSS](${u("/feed/monthly.xml")}): ${EDITION_WHEN.monthly}（北京时间）发布的月报，每期附总述和按栏目分好的${REPORTS.entry.noun}目录，保留最近 12 期。`);
   lines.push(`- [分类 RSS](${u(`/feed/category/${sample}.xml`)}): 按分类订阅精选，slug 支持 ${PUBLIC_API_CATEGORY_KEYS.join(" / ")}`);

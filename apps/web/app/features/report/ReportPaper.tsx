@@ -1,3 +1,4 @@
+import { isDailyKind, REPORT_LABELS } from "@yuanjian/contracts/reports";
 // One report with a newspaper's structure in the site's own look: a nameplate with its 报眼 (the box
 // beside it for the issue and date), a band of the issue's figures, the front page (the lead, today's
 // highlights and the page index), then one page per section in two columns, the neighbouring issues
@@ -43,9 +44,9 @@ function Masthead({ report, index, quiet }: { report: ReportDetail; index: Repor
         <div className="flex min-w-0 flex-col justify-center">
           <h1 id="report-start" className="scroll-mt-[calc(var(--bar-h)+1.5rem)]">
             <span className="sr-only">
-              {before(withSubject(label), label)}{label} · {dateLine(report.kind, report.key)}
+              {isDailyKind(report.kind) ? REPORT_LABELS[report.kind] : withSubject(label)} · {dateLine(report.kind, report.key)}
             </span>
-            <Nameplate which={report.kind} className="block h-[44px] w-auto @[520px]:h-[58px] @[880px]:h-[74px] @[1040px]:h-[84px]" />
+            {isDailyKind(report.kind) ? <span aria-hidden="true" className="block text-[34px] font-black leading-tight tracking-tight @[520px]:text-[50px] @[880px]:text-[64px]"><span className="text-accent">{report.kind === "security-daily" ? "网安" : "AI"}</span> 日报</span> : <Nameplate which={report.kind} className="block h-[44px] w-auto @[520px]:h-[58px] @[880px]:h-[74px] @[1040px]:h-[84px]" />}
           </h1>
           <p className="mt-3 text-[11.5px] tracking-[0.36em] text-ink-4 @[880px]:mt-4 @[880px]:text-[12.5px]">{REPORTS.imprint}</p>
         </div>
@@ -141,6 +142,14 @@ function Coverage({ c }: { c: ReportCitation }) {
   );
 }
 
+function SecurityNotes({ c }: { c: ReportCitation }) {
+  if (!c.available || !c.security) return null;
+  return <div className="mt-3 space-y-2 text-[13px] leading-relaxed text-ink-2">
+    {c.security.signals.length ? c.security.signals.map(signal => <p key={signal.label}><strong>{signal.label}：</strong>{signal.evidence} <a href={signal.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-accent">查看依据</a></p>) : <p>利用与修复状态：当前摘要未明确说明，请查阅原文核实。</p>}
+    <p><strong>核查建议：</strong>{c.security.action}</p>
+  </div>;
+}
+
 /** One story: source, headline, at most four lines of summary, and the original at the foot. */
 function Story({ c, dated, className = "" }: { c: ReportCitation; dated: boolean; className?: string }) {
   return (
@@ -162,6 +171,7 @@ function Story({ c, dated, className = "" }: { c: ReportCitation; dated: boolean
             )}
           </h3>
           {c.summary && <p className="mt-2 line-clamp-4 text-[15px] leading-[1.85] text-ink-2 [overflow-wrap:anywhere] @[560px]:text-justify">{c.summary}</p>}
+          {c.security && <SecurityNotes c={c} />}
           {!!c.related?.length && <Related items={c.related} className="mt-3" />}
           <div className="mt-auto pt-3">
             <Original c={c} />
@@ -269,7 +279,7 @@ function Overview({ text }: { text: string }) {
 
 /** The front page: the lead beside a column of today's highlights and the index of pages. */
 function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; pages: Page[]; leadStory: ReportCitation | null; count: number }) {
-  const daily = report.kind === "daily";
+  const daily = isDailyKind(report.kind);
   // A weekly or monthly leading with an event: the event's own summary; its overview stands above (Overview).
   const byEvent = daily || !!leadStory;
   // A picture that fails to load is dropped, and the lead is set as if it had none.
@@ -305,6 +315,7 @@ function FrontPage({ report, pages, leadStory, count }: { report: ReportDetail; 
             {cover && !wide && <LeadPicture cover={cover} onError={() => setBroken(cover.url)} />}
           </div>
         )}
+        {leadStory?.security && <div className="order-3 mt-4"><SecurityNotes c={leadStory} /></div>}
         {leadStory && (
           <div className="order-4 mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3">
             <Source c={leadStory} size={18} />
@@ -409,7 +420,7 @@ function Neighbours({ report, index }: { report: ReportDetail; index: ReportNavi
   const cell = "group flex min-w-0 flex-col py-6";
   const title = "mt-2.5 line-clamp-2 text-[16px] font-bold leading-[1.5] text-ink transition-colors group-hover:text-accent @[880px]:text-[18px]";
   return (
-    <nav aria-label={report.kind === "daily" ? "前后日报" : "前后各期"} className="mt-16 grid grid-cols-2 border-y border-line-strong">
+    <nav aria-label={isDailyKind(report.kind) ? "前后日报" : "前后各期"} className="mt-16 grid grid-cols-2 border-y border-line-strong">
       {report.prev ? (
         <Link to={reportPath(report.kind, report.prev)} className={`${cell} pr-5 @[880px]:pr-10`}>
           <span className="inline-flex items-center gap-1 text-[12px] text-ink-4">
@@ -467,7 +478,7 @@ export function reportOutline(report: ReportDetail): OutlineEntry[] {
 }
 
 export function ReportPaper({ report, index }: { report: ReportDetail; index: ReportNavigationEntry[] }) {
-  const daily = report.kind === "daily";
+  const daily = isDailyKind(report.kind);
   const leadStory = leadStoryOf(report);
   const pages = pagesOf(report, leadStory);
   const count = pages.reduce((sum, p) => sum + p.items.length, 0) + (leadStory ? 1 : 0);
@@ -475,6 +486,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
   const quiet = count === 0 && report.flashes.length === 0;
   return (
     <article className="@container">
+      {report.coverageNotice && <p role="note" className="mb-4 text-[13px] leading-relaxed text-ink-3">{report.coverageNotice}</p>}
       <Masthead report={report} index={index} quiet={quiet} />
       {quiet ? (
         report.lead && <QuietFront lead={report.lead} />
@@ -531,7 +543,7 @@ export function ReportPaper({ report, index }: { report: ReportDetail; index: Re
         <div className="text-[13px] font-semibold tracking-[0.6em] text-ink-4">（本期完）</div>
         <p className="mt-3 text-[12px] text-ink-4">
           {`${SITE.name} `}{KIND_LABEL[report.kind]}由编辑系统根据公开来源自动{daily ? "编辑" : "综合"}，每条均附原文 ·{" "}
-          <Link to={daily ? "/daily/archive" : "#report-history"} viewTransition={daily} className="font-medium text-ink-3 transition-colors hover:text-accent">
+          <Link to={daily ? `/${report.kind}/archive` : "#report-history"} viewTransition={daily} className="font-medium text-ink-3 transition-colors hover:text-accent">
             {daily ? "日报合订本" : `往期${KIND_LABEL[report.kind]}`}
           </Link>
         </p>

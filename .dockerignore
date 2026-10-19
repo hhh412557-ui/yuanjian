@@ -9,3 +9,5 @@ apps/web/.react-router
 .git
 .github
 *.log
+# Local validation data, screenshots and diagnostic snapshots are never image inputs.
+.cache

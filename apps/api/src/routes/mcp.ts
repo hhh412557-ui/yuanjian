@@ -227,6 +227,7 @@ const STORY_INPUT = z.strictObject({
   report_limit: z.number().int().min(1).max(50).default(20).describe("Maximum number of timeline reports, from 1 to 50."),
 });
 const DAILY_INPUT = z.strictObject({
+  topic: z.enum(["ai", "security"]).default("ai").describe("Report topic: ai for AI daily (default), security for cybersecurity daily. Explicitly choose security when asked for 网安日报."),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Optional real calendar date in YYYY-MM-DD. Omit for the latest daily report."),
 });
 const WEEKLY_INPUT = z.strictObject({
@@ -402,14 +403,14 @@ function registerTools(server: McpServer, say: Say) {
   server.registerTool(
     T.daily,
     {
-      description: `Get ${SITE.name}'s edited daily overview, either the latest issue or a real YYYY-MM-DD date. Use this when the user asks for a daily report rather than a raw chronological list.`,
+      description: `Get ${SITE.name}'s edited daily overview, either the latest issue or a real YYYY-MM-DD date. Use topic=security for cybersecurity daily or 网安日报; topic=ai (default) for AI daily. Use this when the user asks for a daily report rather than a raw chronological list.`,
       inputSchema: DAILY_INPUT,
       annotations: ANNOTATIONS,
     },
     safe(T.daily, async (args) => {
       if (args.date && !isValidDate(args.date)) return fail("invalid_request", `${args.date} 不是有效日期。`);
-      const res = await recent(`daily:${args.date ?? "latest"}`, () => dailyWithNotes(args.date ?? "latest"));
-      if (!res) return fail("not_found", args.date ? `没有 ${args.date} 的公开日报。` : "还没有公开日报。");
+      const res = await recent(`daily:${args.topic}:${args.date ?? "latest"}`, () => dailyWithNotes(args.date ?? "latest", args.topic));
+      if (!res) return fail("not_found", args.date ? `没有 ${args.date} 的${args.topic === "security" ? "网安" : "AI"}日报。` : `还没有公开${args.topic === "security" ? "网安" : "AI"}日报；请核对采集与成刊状态。`);
       const profile = callerProfile.getStore() ?? null;
       const context = profile
         ? answerContext(profile, { categories: profile.categories, scope: "all", applied: false })

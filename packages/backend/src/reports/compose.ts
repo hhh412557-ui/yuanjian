@@ -1,8 +1,10 @@
+import { SECURITY_SECTION_ORDER, securitySectionOf } from "./security-scope.ts";
 // Daily, weekly and monthly reports. Windows are Beijing calendar based and written into the report;
 // missed schedule points are caught up; regeneration creates a revision. What every issue carries is
 // decided by rule: a daily from edition.ts without a model; a weekly or monthly is compiled from its
 // dailies and a model only writes its overview and introductions, from the brief in the industry pack
 // (industry/prompts/report-period*.md).
+import { type ReportKind, type DailyKind } from "@yuanjian/contracts/reports";
 import { z } from "zod";
 import { EDITION_TIMES, REPORTS, SITE } from "@yuanjian/site";
 import { PLAIN_TERMS, RELEASE } from "@yuanjian/industry/taxonomy";
@@ -35,12 +37,12 @@ export function dailyMetrics(main: EditionEntry[]) {
   };
 }
 
-type ReportKind = "daily" | "weekly" | "monthly";
+
 
 /** How many events an issue already published carries; nothing when it does not exist yet. */
 async function savedReport(kind: ReportKind, key: string) {
   const [row] = await sql<{ entries: number }[]>`
-    SELECT coalesce(CASE WHEN kind = 'daily' THEN (content->'metrics'->>'totalEvents')::int ELSE jsonb_array_length(content->'storyOrder') END, 0) AS entries
+    SELECT coalesce(CASE WHEN kind IN ('daily', 'security-daily') THEN (content->'metrics'->>'totalEvents')::int ELSE jsonb_array_length(content->'storyOrder') END, 0) AS entries
     FROM reports WHERE kind = ${kind} AND key = ${key}`;
   return row;
 }
@@ -86,33 +88,35 @@ function windowPoint(at: Date): string {
  * the editors judged with nothing new in it still has its issue: no entries, and a lead that says so
  * (REPORTS.quiet).
  */
-export async function composeDaily(date: string, reason?: string): Promise<{ key: string; entries: number }> {
-  const previous = await savedReport("daily", date);
+export async function composeDaily(date: string, reason?: string, kind: DailyKind = "daily"): Promise<{ key: string; entries: number }> {
+  const previous = await savedReport(kind, date);
   if (previous && reason === undefined) return { key: date, entries: previous.entries };
   const end = beijingAt(date, EDITION_TIMES.daily);
   const start = new Date(end.getTime() - 86400000);
-  const edition = await dailyEdition(date, start, end);
+  const edition = await dailyEdition(date, start, end, kind);
   // Nothing judged in the window is a failure upstream, not a quiet day: the run fails and is caught up later.
-  if (edition.entries.length === 0 && edition.stats.judgedReports === 0) throw new Error(`daily ${date}: nothing judged in its window`);
-  const issue = arrangeDaily(edition.entries);
+  if (edition.entries.length === 0 && edition.stats.judgedReports === 0) throw new Error(`${kind} ${date}: nothing judged in its window`);
+  const issue = arrangeDaily(edition.entries, kind);
   const [lead, ...rest] = issue.main;
+  const quiet = kind === "security-daily" ? { title: "本期暂无符合收录条件的网安新事件", paragraph: "北京时间 {start} 至 {end}，已审阅内容中暂无符合收录条件的新事件；不代表不存在安全风险。" } : REPORTS.quiet;
   const content = {
     date,
+    ...(kind === "security-daily" ? { topic: "security", coverageNotice: "根据已收录且可追溯的公开来源整理，可能存在未覆盖信息；少于 5 个事件时按实际数量发布。" } : {}),
     lead: lead
       ? { title: lead.entry.title, leadParagraph: lead.entry.summary }
-      : { title: REPORTS.quiet.title, leadParagraph: REPORTS.quiet.paragraph.replace("{start}", windowPoint(start)).replace("{end}", windowPoint(end)) },
+      : { title: quiet.title, leadParagraph: quiet.paragraph.replace("{start}", windowPoint(start)).replace("{end}", windowPoint(end)) },
     leadItemId: lead?.entry.itemId ?? null,
     highlights: rest.slice(0, 3).map((e) => e.entry.itemId),
-    sections: SECTION_ORDER
-      .map((label) => ({ label, items: issue.main.filter((e) => sectionOf(e.category) === label).map((e) => e.entry) }))
+    sections: (kind === "security-daily" ? SECURITY_SECTION_ORDER : SECTION_ORDER)
+      .map((label) => ({ label, items: issue.main.filter((e) => (kind === "security-daily" ? securitySectionOf(e.category) : sectionOf(e.category)) === label).map((e) => e.entry) }))
       .filter((s) => s.items.length > 0),
     flashes: issue.flashes.map((e) => e.entry),
-    metrics: dailyMetrics(issue.main),
+    metrics: kind === "security-daily" ? { totalEvents: issue.main.length, sourcesCount: new Set(issue.main.flatMap(e => [...e.sourceIds])).size } : dailyMetrics(issue.main),
     windowStart: start.toISOString(),
     windowEnd: end.toISOString(),
     generator: { version: REPORT_VERSION, ...edition.stats, ...issue.stats },
   };
-  await saveReport("daily", date, start, end, content, reason, null, []);
+  await saveReport(kind, date, start, end, content, reason, null, []);
   return { key: date, entries: issue.main.length };
 }
 
@@ -287,7 +291,7 @@ const nextMonth = (label: string) => {
 };
 
 /**
- * The scheduled run (every half hour): every issue due by `now` that does not exist yet, oldest first.
+ * The scheduled run (every half hour): every issue due by `now` that does not exist yet, current issues first, then historical gaps.
  * The newest one appears at the first run after it falls due (above); a long stop or an older gap is
  * filled too. A kind with no issue yet only gets its latest due one. An issue that fails does not hold
  * up the others; at most `limit` issues are written per run, the next run continues.
@@ -297,22 +301,30 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
   const failed: string[] = [];
   const kinds: Array<{ kind: ReportKind; due: string; next: (k: string) => string; compose: (k: string) => Promise<unknown> }> = [
     { kind: "daily", due: dueDaily(now), next: (k) => addDays(k, 1), compose: composeDaily },
+    { kind: "security-daily", due: dueDaily(now), next: (k) => addDays(k, 1), compose: (k) => composeDaily(k, undefined, "security-daily") },
     { kind: "weekly", due: dueWeekly(now), next: nextWeek, compose: composeWeekly },
     { kind: "monthly", due: dueMonthly(now), next: nextMonth, compose: composeMonthly },
   ];
-  kinds: for (const k of kinds) {
-    const have = new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = ${k.kind}`).map((r) => r.key));
-    const first = [...have].sort()[0] ?? k.due;
-    for (let key = first; key <= k.due; key = k.next(key)) {
-      if (have.has(key)) continue;
-      if (shutdownSignal.signal.aborted || generated.length >= limit) break kinds;
-      try {
-        await k.compose(key);
-        generated.push(`${k.kind}:${key}`);
-      } catch (error) {
-        failed.push(`${k.kind}:${key}`);
-        console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, error: logError(error) }));
-      }
+  const plans = await Promise.all(kinds.map(async (k) => ({ ...k,
+    have: new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = ${k.kind}`).map(r => r.key)),
+  })));
+  const attempt = async (k: (typeof plans)[number], key: string) => {
+    if (k.have.has(key) || shutdownSignal.signal.aborted || generated.length >= limit) return;
+    try {
+      await k.compose(key);
+      k.have.add(key);
+      generated.push(`${k.kind}:${key}`);
+    } catch (error) {
+      failed.push(`${k.kind}:${key}`);
+      console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, error: logError(error) }));
+    }
+  };
+  for (const k of plans) await attempt(k, k.due);
+  for (const k of plans) {
+    const first = [...k.have].sort()[0] ?? k.due;
+    for (let key = first; key < k.due; key = k.next(key)) {
+      if (shutdownSignal.signal.aborted || generated.length >= limit) break;
+      await attempt(k, key);
     }
   }
   if (failed.length) throw new Error(`reports: ${failed.join(", ")} failed${generated.length ? `; ${generated.join(", ")} written` : ""}`);

@@ -1,3 +1,4 @@
+import { isDailyKind } from "@yuanjian/contracts/reports";
 // Names, dates and grouping for daily, weekly and monthly reports.
 import type { ReportNavigationEntry, ReportKind } from "@yuanjian/contracts/site";
 import { beijingDate, beijingWeekday, isoWeekLabel, isoWeekRange } from "@yuanjian/contracts/time";
@@ -6,10 +7,11 @@ import { RELEASE } from "@yuanjian/industry/taxonomy";
 import { monthDay, weekdayShort } from "../../lib/format.ts";
 
 export const KINDS: ReportKind[] = ["daily", "weekly", "monthly"];
-export const KIND_PATH: Record<ReportKind, string> = { daily: "/daily", weekly: "/weekly", monthly: "/monthly" };
-export const KIND_LABEL: Record<ReportKind, string> = { daily: "日报", weekly: "周报", monthly: "月报" };
+export const KIND_PATH: Record<ReportKind, string> = { daily: "/daily", "security-daily": "/security-daily", weekly: "/weekly", monthly: "/monthly" };
+export const KIND_LABEL: Record<ReportKind, string> = { daily: "日报", "security-daily": "网安日报", weekly: "周报", monthly: "月报" };
 
 export function kindFromPath(pathname: string): ReportKind {
+  if (pathname.startsWith("/security-daily")) return "security-daily";
   if (pathname.startsWith("/weekly")) return "weekly";
   if (pathname.startsWith("/monthly")) return "monthly";
   return "daily";
@@ -30,7 +32,7 @@ export const ENTRIES_UNIT = `${measure}${noun}`;
 
 /** "这一天的 4 件 AI 大事" / "本周的 12 件 AI 大事" / "8 月的 20 件 AI 大事" (the subject and REPORTS.entry from site/site.ts). */
 export function headline(kind: ReportKind, key: string, count: number): string {
-  if (kind === "daily") return subjectAfter(`这一天的 ${count} ${measure}`, noun);
+  if (isDailyKind(kind)) return subjectAfter(`这一天的 ${count} ${measure}`, noun);
   if (kind === "weekly") return subjectAfter(`本周的 ${count} ${measure}`, noun);
   return subjectAfter(`${Number(key.slice(5, 7))} 月的 ${count} ${measure}`, noun);
 }
@@ -71,7 +73,7 @@ export function archiveGroups(kind: ReportKind, index: ReportNavigationEntry[]):
     return groups;
   }
   for (const e of index) {
-    if (kind === "daily") push(e.key.slice(0, 7), `${e.key.slice(0, 4)} 年 ${Number(e.key.slice(5, 7))} 月`, { ...e, short: `${Number(e.key.slice(8, 10))} 日` });
+    if (isDailyKind(kind)) push(e.key.slice(0, 7), `${e.key.slice(0, 4)} 年 ${Number(e.key.slice(5, 7))} 月`, { ...e, short: `${Number(e.key.slice(8, 10))} 日` });
     else push(e.key.slice(0, 4), `${e.key.slice(0, 4)} 年`, { ...e, short: `${Number(e.key.slice(5, 7))} 月` });
   }
   return groups;
@@ -79,7 +81,7 @@ export function archiveGroups(kind: ReportKind, index: ReportNavigationEntry[]):
 
 /** An issue's mark in the archive column: a large number over a small word (a month's number stands alone). */
 export function archiveMark(kind: ReportKind, key: string): { big: string; small: string | null } {
-  if (kind === "daily") return { big: key.slice(8, 10), small: weekdayShort(key) };
+  if (isDailyKind(kind)) return { big: key.slice(8, 10), small: weekdayShort(key) };
   if (kind === "weekly") {
     const { start } = isoWeekRange(key)!;
     return { big: key.slice(6), small: `${Number(start.slice(5, 7))}.${Number(start.slice(8, 10))} 起` };
@@ -89,7 +91,7 @@ export function archiveMark(kind: ReportKind, key: string): { big: string; small
 
 /** Short chip label for the phone switcher: "今天", "9月26日", "9月第2周", "8 月". */
 export function chipLabel(kind: ReportKind, key: string, index: ReportNavigationEntry[], today: string): string {
-  if (kind === "daily") return key === today ? "今天" : monthDay(key);
+  if (isDailyKind(kind)) return key === today ? "今天" : monthDay(key);
   if (kind === "monthly") return `${Number(key.slice(5, 7))} 月`;
   const group = archiveGroups("weekly", index).find((g) => g.entries.some((e) => e.key === key));
   const entry = group?.entries.find((e) => e.key === key);
@@ -106,7 +108,7 @@ export function issueNumber(index: ReportNavigationEntry[], key: string): number
 
 /** The masthead's date block: a large figure and two small lines beside it. */
 export function dateMark(kind: ReportKind, key: string): { figure: string; top: string; bottom: string } {
-  if (kind === "daily") return { figure: key.slice(8, 10), top: `${key.slice(0, 4)} 年 ${Number(key.slice(5, 7))} 月`, bottom: beijingWeekday(key) };
+  if (isDailyKind(kind)) return { figure: key.slice(8, 10), top: `${key.slice(0, 4)} 年 ${Number(key.slice(5, 7))} 月`, bottom: beijingWeekday(key) };
   if (kind === "weekly") {
     const { start, end } = isoWeekRange(key)!;
     return { figure: key.slice(6), top: `${key.slice(0, 4)} 年第 ${Number(key.slice(6))} 周`, bottom: `${start.slice(5).replace("-", ".")} — ${end.slice(5).replace("-", ".")}` };
@@ -115,7 +117,7 @@ export function dateMark(kind: ReportKind, key: string): { figure: string; top: 
 }
 
 /** When each kind comes out, for the masthead (the times are the site's, EDITION_WHEN). */
-export const EDITION: Record<ReportKind, string> = { daily: `${EDITION_WHEN.daily} 出刊`, weekly: "每周一出刊", monthly: "每月 1 日出刊" };
+export const EDITION: Record<ReportKind, string> = { daily: `${EDITION_WHEN.daily} 出刊`, "security-daily": `${EDITION_WHEN.daily} 出刊`, weekly: "每周一出刊", monthly: "每月 1 日出刊" };
 
 /**
  * The masthead's figures, in the order a reader wants them, in the site's words (REPORTS). Releases of the
@@ -137,7 +139,7 @@ export function metricItems(metrics: Record<string, number>): Array<{ value: num
 
 /** "前一日 · 9月25日", "上一期 · 第 37 周", "下一期 · 7 月". */
 export function neighbourLabel(kind: ReportKind, key: string, direction: "prev" | "next"): string {
-  if (kind === "daily") return `${direction === "prev" ? "前一日" : "后一日"} · ${monthDay(key)}`;
+  if (isDailyKind(kind)) return `${direction === "prev" ? "前一日" : "后一日"} · ${monthDay(key)}`;
   const which = direction === "prev" ? "上一期" : "下一期";
   return kind === "weekly" ? `${which} · 第 ${Number(key.slice(6))} 周` : `${which} · ${Number(key.slice(5, 7))} 月`;
 }
@@ -153,12 +155,12 @@ function cnNumber(n: number): string {
 /** The line above the nameplate: "2026 年 9 月 26 日 · 星期六", "2026 年第 38 周 · 09.14 — 09.20", "2026 年 8 月". */
 export function dateLine(kind: ReportKind, key: string): string {
   const m = dateMark(kind, key);
-  if (kind === "daily") return `${m.top} ${Number(key.slice(8, 10))} 日 · ${m.bottom}`;
+  if (isDailyKind(kind)) return `${m.top} ${Number(key.slice(8, 10))} 日 · ${m.bottom}`;
   return kind === "weekly" ? `${m.top} · ${m.bottom}` : `${m.top} ${m.bottom}`;
 }
 
 /** What each kind is, under its nameplate. */
-export const MOTTO: Record<ReportKind, string> = { daily: `${REPORTS.motto} · 每日要闻`, weekly: `${REPORTS.motto} · 每周综述`, monthly: `${REPORTS.motto} · 每月盘点` };
+export const MOTTO: Record<ReportKind, string> = { daily: `${REPORTS.motto} · 每日要闻`, "security-daily": "网安重点 · 来源可查", weekly: `${REPORTS.motto} · 每周综述`, monthly: `${REPORTS.motto} · 每月盘点` };
 
 export interface PeriodCell {
   key: string | null;
@@ -181,7 +183,7 @@ export function periodGrid(kind: ReportKind, key: string, index: ReportNavigatio
   };
   const count = (cells: PeriodCell[]) => cells.filter((c) => c.state === "issue" || c.state === "current").length;
   const year = key.slice(0, 4);
-  if (kind === "daily") {
+  if (isDailyKind(kind)) {
     const m = Number(key.slice(5, 7));
     const days = new Date(Date.UTC(Number(year), m, 0)).getUTCDate();
     const lead = (new Date(Date.UTC(Number(year), m - 1, 1)).getUTCDay() + 6) % 7;

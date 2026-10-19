@@ -1,3 +1,4 @@
+import type { SecurityContext } from "@yuanjian/contracts/reports";
 // What AI agents read: the Markdown served under /api/v1/agent and the text of the MCP tools, one per
 // ability. Agents only fetch these addresses and relay what comes back, so which data answers a
 // question, how it reads and what to tell the user are decided here, on the server. Programs keep
@@ -157,12 +158,14 @@ export function storyAnswer(s: Story, limit: number, via: Via): string {
 type Links = { yuanjian: string | null; original: string };
 /** The v1 daily report (its sections are read from stored JSON, so v1Daily leaves them untyped). */
 export interface DailyReport {
+  topic?: "security";
+  coverageNotice?: string | null;
   date: string;
   windowStart: string;
   windowEnd: string;
   links: { yuanjian: string };
   lead: { title: string; leadParagraph: string } | null;
-  sections: { label: string; items: { title: string; summary: string; source: { name: string }; links: Links }[] }[];
+  sections: { label: string; items: { title: string; summary: string; source: { name: string }; links: Links; security?: SecurityContext }[] }[];
   flashes: { title: string; publishedAt: string; source: { name: string }; links: Links }[];
 }
 
@@ -185,7 +188,7 @@ export function dailyAnswer(r: DailyReport, via: Via, notes: Map<string, DailyNo
     s.items.forEach((it, i) => {
       const link = it.links.yuanjian ?? it.links.original;
       const note = notes.get(link);
-      data.push(`${i + 1}. [${linkText(it.title)}](${link}) · ${publicSourceName(it.source.name)}${note?.otherSources ? ` · 另有 ${note.otherSources} 家信源报道` : ""}`, ...(it.summary ? [`   ${it.summary}`] : []), ...noteLines(note));
+      data.push(`${i + 1}. [${linkText(it.title)}](${link}) · ${publicSourceName(it.source.name)}${note?.otherSources ? ` · 另有 ${note.otherSources} 家信源报道` : ""}`, ...(it.summary ? [`   ${it.summary}`] : []), ...noteLines(note), ...(it.security ? [...(it.security.signals.length ? it.security.signals.map(s => `   ${s.label}：${s.evidence}（原文：${s.sourceUrl}）`) : ["   利用与修复状态：当前资料未明确说明，请查阅原文核实。"]), `   核查建议：${it.security.action}`] : []));
     });
     data.push("");
   }
@@ -193,8 +196,9 @@ export function dailyAnswer(r: DailyReport, via: Via, notes: Map<string, DailyNo
     data.push("【快讯】", ...r.flashes.map((f) => `- ${stamp(f.publishedAt)} · [${linkText(f.title)}](${f.links.yuanjian ?? f.links.original}) · ${publicSourceName(f.source.name)}`), "");
   }
   return answer([
-    `# ${SITE.name} 日报 · ${r.date}（${beijingWeekday(r.date)}）`,
+    `# ${SITE.name} ${r.topic === "security" ? "网安日报" : "AI 日报"} · ${r.date}（${beijingWeekday(r.date)}）`,
     "",
+    ...(r.coverageNotice ? [r.coverageNotice, ""] : []),
     ...(profile ? ["本期日报是编辑整理的固定内容，不应用滚动查询的主题画像，栏目保持完整。", ""] : []),
     `收录北京时间 ${stamp(r.windowStart)} 至 ${stamp(r.windowEnd)} 的动态，${EDITION_WHEN.daily} 发布。日报页：${r.links.yuanjian}`,
     ...(data.length ? [] : ["这一期暂时没有可以展示的条目。"]),
@@ -202,8 +206,8 @@ export function dailyAnswer(r: DailyReport, via: Via, notes: Map<string, DailyNo
     "先讲头条，再按栏目挑重点；用户要全文再全部列出。每条是一件事，「相关」是同一件事的其他进展或同一场发布的其他内容。",
     `日报是${EDITION_WHEN.daily} 发布的固定成品，不等于“过去 24 小时”的滚动列表。`,
     via === "http"
-      ? `要其它日期的日报，请求 ${agentUrl("/daily/YYYY-MM-DD")}（真实日期）；没有就如实说，不要换一天冒充。`
-      : "要其它日期的日报，传 date=YYYY-MM-DD（真实日期）；没有就如实说，不要换一天冒充。",
+      ? `要其它日期的日报，请求 ${agentUrl(`/daily/YYYY-MM-DD${r.topic === "security" ? "?topic=security" : ""}`)}（真实日期）；没有就如实说，不要换一天冒充。`
+      : `要其它日期的日报，传 date=YYYY-MM-DD（真实日期）和 topic=${r.topic ?? "ai"}；没有就如实说，不要换一天冒充。`,
     NO_INTERNALS,
   ]);
 }
@@ -291,7 +295,8 @@ export function agentGuide(): string {
     `| 某家公司、产品、模型、人物或话题 | ${u("/search?q=关键词")}（最近 7 天；只看今天加 window=24h） |`,
     `| 现在最热、大家在讨论什么 | ${u("/hot")} |`,
     "| 某个热点的来龙去脉、后续进展 | 热点结果里每个事件的「来龙去脉」地址 |",
-    `| ${SITE.name} 日报 | ${u("/daily")}（最新一期）；指定日期：${u("/daily/2026-09-30")} |`,
+    `| ${SITE.name} 网安日报 | ${u("/daily?topic=security")}（最新一期）；日期查询同样带 topic=security |`,
+    `| ${SITE.name} AI 日报 | ${u("/daily")}（最新一期）；指定日期：${u("/daily/2026-09-30")} |`,
     `| 这一周、这个月的重点（周报、月报） | ${u("/weekly")}、${u("/monthly")}（最新一期）；指定一期：${u("/weekly/2026-W39")}、${u("/monthly/2026-09")} |`,
     ...abilities.map((a) => `| ${a.ask} | ${u(a.path)} |`),
     "",

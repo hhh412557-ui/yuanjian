@@ -100,17 +100,16 @@ export async function collectFindings(now = Date.now()): Promise<Finding[]> {
     // The daily report is composed from its edition time, and tried again every half hour until it exists:
     // two hours later it is overdue.
     if (now >= beijingAt(beijingDate(now), EDITION_TIMES.daily).getTime() + 2 * 3600_000) {
-      const [r] = await sql`SELECT 1 FROM reports WHERE kind = 'daily' AND key = ${beijingDate(now)}`;
-      if (!r) {
-        out.push({
-          key: "report.daily",
-          level: "now",
-          title: "今天的日报还没生成",
-          impact: "读者看不到今天的日报",
-          heals: "系统每半小时补做一次，到现在还没成功",
-          action: "尽快发起一次维护处理",
-          detail: `reports daily ${beijingDate(now)} 不存在；看 reports.compose 的运行记录`,
-        });
+      for (const [kind, name] of [["daily", "AI 日报"], ["security-daily", "网安日报"]] as const) {
+        const [r] = await sql`SELECT 1 FROM reports WHERE kind = ${kind} AND key = ${beijingDate(now)}`;
+        if (!r) {
+          out.push({
+            key: `report.${kind}`, level: "now", title: `今天的${name}还没生成`,
+            impact: `读者看不到今天的${name}`, heals: "系统每半小时补做一次，到现在还没成功",
+            action: "尽快发起一次维护处理",
+            detail: `reports ${kind} ${beijingDate(now)} 不存在；看 reports.compose 的运行记录`,
+          });
+        }
       }
     }
   }

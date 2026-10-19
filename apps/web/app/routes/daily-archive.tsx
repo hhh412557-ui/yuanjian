@@ -1,3 +1,4 @@
+import { REPORT_LABELS, type DailyKind } from "@yuanjian/contracts/reports";
 import { useLoaderData } from "react-router";
 import { IntentLink } from "../components/ui/IntentLink";
 import type { ReportIndexEntry, ReportIndexResponse } from "@yuanjian/contracts/site";
@@ -8,7 +9,7 @@ import { archiveLd, pageMeta } from "../lib/seo";
 import { beijingDate } from "@yuanjian/contracts/time";
 import { weekdayShort } from "../lib/format";
 import { ReportLayout } from "../features/report/ReportLayout";
-import { archiveGroups, ENTRIES_UNIT } from "../features/report/format";
+import { archiveGroups, ENTRIES_UNIT, kindFromPath } from "../features/report/format";
 import { Rows, SectionPage } from "../features/report/ReportPaper";
 import { Nameplate } from "../features/report/Nameplate";
 import type { Screen } from "../components/shell/screens";
@@ -18,24 +19,27 @@ export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: { request: Request }) {
-  const { items: index } = await apiGet<ReportIndexResponse>("/api/site/reports/daily", { signal: request.signal });
-  return cachedPage(600, { index, today: beijingDate(Date.now()) });
+  const kind = kindFromPath(new URL(request.url).pathname) as DailyKind;
+  const { items: index } = await apiGet<ReportIndexResponse>(`/api/site/reports/${kind}`, { signal: request.signal });
+  return cachedPage(600, { kind, index, today: beijingDate(Date.now()) });
 }
 
-export function meta({ loaderData }: { loaderData?: { index: ReportIndexEntry[] } }) {
-  const entries = (loaderData?.index ?? []).map((e: ReportIndexEntry) => ({ path: `/daily/${e.key}`, name: e.title ? `${e.key} · ${e.title}` : `${SITE.name} 日报 · ${e.key}` }));
-  return pageMeta({ title: `${withSubject("日报")} · 历史存档`, description: `${SITE.name} 历史日报，按日期归档。`, path: "/daily/archive", image: "/og/pages/daily.png", jsonLd: archiveLd("/daily/archive", `${SITE.name} 日报 · 历史存档`, entries) });
+export function meta({ loaderData }: { loaderData?: { kind: DailyKind; index: ReportIndexEntry[] } }) {
+  const kind = loaderData?.kind ?? "daily";
+  const label = REPORT_LABELS[kind];
+  const entries = (loaderData?.index ?? []).map((e: ReportIndexEntry) => ({ path: `/${kind}/${e.key}`, name: e.title ? `${e.key} · ${e.title}` : `${SITE.name} 日报 · ${e.key}` }));
+  return pageMeta({ title: `${label} · 历史存档`, description: `${SITE.name} 历史日报，按日期归档。`, path: `/${kind}/archive`, image: `/og/pages/${kind}.png`, jsonLd: archiveLd(`/${kind}/archive`, `${SITE.name} 日报 · 历史存档`, entries) });
 }
 
 export default function DailyArchive() {
-  const { index, today } = useLoaderData<typeof loader>();
-  const months = archiveGroups("daily", index);
+  const { kind, index, today } = useLoaderData<typeof loader>();
+  const months = archiveGroups(kind, index);
   return (
-    <ReportLayout kind="daily" index={index} current={null} today={today} back={{ to: "/daily", label: "日报" }} title="日报合订本">
+    <ReportLayout kind={kind} index={index} current={null} today={today} back={{ to: `/${kind}`, label: REPORT_LABELS[kind] }} title={`${REPORT_LABELS[kind]}合订本`}>
       <div className="@container">
         <header className="pt-5 lg:pt-0">
           <div className="flex items-center justify-between gap-4 text-[12px] text-ink-4">
-            <span>{`${SITE.name} · ${withSubject("日报")}`}</span>
+            <span>{`${SITE.name} · ${REPORT_LABELS[kind]}`}</span>
             <span>
               共 <span className="num">{index[0]?.issueNumber ?? 0}</span> 期
             </span>
@@ -52,7 +56,7 @@ export default function DailyArchive() {
           <SectionPage key={m.id} id={`m-${m.id}`} label={m.label}>
             <Rows items={m.entries}>
               {(e, cell) => (
-                <IntentLink viewTransition key={e.key} to={`/daily/${e.key}`} className={`group flex gap-4 py-4 ${cell}`}>
+                <IntentLink viewTransition key={e.key} to={`/${kind}/${e.key}`} className={`group flex gap-4 py-4 ${cell}`}>
                   <span className="flex w-9 shrink-0 flex-col items-center">
                     <span className="num text-[24px] font-black leading-none tracking-[-0.03em] text-ink transition-colors group-hover:text-accent">{e.key.slice(8, 10)}</span>
                     <span className="mt-1.5 text-[10.5px] leading-none text-ink-4">{weekdayShort(e.key)}</span>

@@ -1,5 +1,7 @@
+import { SECURITY_SECTION_ORDER, securitySectionOf } from "./security-scope.ts";
 // A classification correction moves the same frozen entry; it never composes another issue or pays
 // a writer. The override, publication, report revisions and audit commit in the caller's transaction.
+import { isDailyKind } from "@yuanjian/contracts/reports";
 import { RELEASE } from "@yuanjian/industry/taxonomy";
 import type { Tx } from "../db.ts";
 import { isRelease } from "../editorial/vocabulary.ts";
@@ -22,14 +24,15 @@ export async function correctReportClassification(tx: Tx, articleId: string, rea
   let changed = false;
   for (const report of reports) {
     const content = structuredClone(report.content);
-    const daily = report.kind === "daily";
+    const daily = isDailyKind(report.kind);
+    const order: readonly string[] = report.kind === "security-daily" ? SECURITY_SECTION_ORDER : SECTION_ORDER;
     const groups = (daily ? content.sections : content.themes) ?? [];
     const labelKey = daily ? "label" : "heading";
     const entriesKey = daily ? "items" : "storyRefs";
     const from = groups.find(g => g[entriesKey]?.some(e => e.itemId === articleId));
     // Older, hand-written theme headings are not taxonomy columns; do not reinterpret their prose.
-    if (!from || !SECTION_ORDER.includes(from[labelKey] ?? "")) continue;
-    const label = sectionOf(item.category);
+    if (!from || !order.includes(from[labelKey] ?? "")) continue;
+    const label = report.kind === "security-daily" ? securitySectionOf(item.category) : sectionOf(item.category);
     if (from[labelKey] !== label) {
       const moving = from[entriesKey]!.filter(e => e.itemId === articleId);
       from[entriesKey] = from[entriesKey]!.filter(e => e.itemId !== articleId);
@@ -38,11 +41,11 @@ export async function correctReportClassification(tx: Tx, articleId: string, rea
       target[entriesKey]!.push(...moving);
       if (!daily) { from.summary = null; target.summary = null; }
     }
-    const arranged = groups.filter(g => g[entriesKey]?.length).sort((a, b) => SECTION_ORDER.indexOf(a[labelKey]!) - SECTION_ORDER.indexOf(b[labelKey]!));
+    const arranged = groups.filter(g => g[entriesKey]?.length).sort((a, b) => order.indexOf(a[labelKey]!) - order.indexOf(b[labelKey]!));
     if (daily) {
       content.sections = arranged;
       // The release figure (dailyMetrics) follows the new classification; without a RELEASE kind there is none.
-      if (RELEASE) {
+      if (RELEASE && report.kind === "daily") {
         const entries = arranged.flatMap(g => g.items ?? []);
         const rows = await tx<{ article_id: string; category: string | null; tags: string[] }[]>`
           SELECT article_id,category,tags FROM publications WHERE article_id IN ${tx(entries.map(e => e.itemId))}`;

@@ -20,9 +20,9 @@ export const V1_OPERATIONS = {
   items: op(["mode", "category", "window", "by", "q", "limit", "cursor"], "public, max-age=60, s-maxage=60, must-revalidate"),
   hotTopics: op([], "public, max-age=60, s-maxage=60, must-revalidate"),
   storyByPublicId: op([], "public, max-age=60, s-maxage=60, must-revalidate"),
-  dailies: op(["limit"], "public, max-age=60, s-maxage=60, must-revalidate"),
-  latestDaily: op([], "public, max-age=60, s-maxage=60, must-revalidate"),
-  dailyByDate: op([], "public, max-age=300, s-maxage=300, must-revalidate"),
+  dailies: op(["limit", "topic"], "public, max-age=60, s-maxage=60, must-revalidate"),
+  latestDaily: op(["topic"], "public, max-age=60, s-maxage=60, must-revalidate"),
+  dailyByDate: op(["topic"], "public, max-age=300, s-maxage=300, must-revalidate"),
   weeklies: op(["limit"], "public, max-age=300, s-maxage=300, must-revalidate"),
   latestWeekly: op([], "public, max-age=300, s-maxage=300, must-revalidate"),
   weeklyByWeek: op([], "public, max-age=300, s-maxage=300, must-revalidate"),
@@ -124,21 +124,21 @@ export function registerV1(app: FastifyInstance) {
   app.get("/api/v1/dailies", publicHandler(async (req, reply) => {
     const q = strictQuery(req, V1_OPERATIONS.dailies.queryKeys);
     const limit = intParam(q.limit, "limit", 1, 180, 30);
-    return sendV1(req, reply, await v1Dailies(limit), { etagPrefix: "v1-dailies", cacheControl: V1_OPERATIONS.dailies.cacheControl });
+    return sendV1(req, reply, await v1Dailies(limit, enumParam(q.topic, "topic", ["ai", "security"] as const, "ai")), { etagPrefix: "v1-dailies", cacheControl: V1_OPERATIONS.dailies.cacheControl });
   }));
 
   app.get("/api/v1/dailies/latest", publicHandler(async (req, reply) => {
-    strictQuery(req, V1_OPERATIONS.latestDaily.queryKeys);
-    const body = await v1Daily("latest");
+    const q = strictQuery(req, V1_OPERATIONS.latestDaily.queryKeys);
+    const body = await v1Daily("latest", enumParam(q.topic, "topic", ["ai", "security"] as const, "ai"));
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "No daily report has been published yet." });
     return sendV1(req, reply, body, { etagPrefix: "v1-daily", cacheControl: V1_OPERATIONS.latestDaily.cacheControl });
   }));
 
   app.get("/api/v1/dailies/:date", publicHandler(async (req, reply) => {
-    strictQuery(req, V1_OPERATIONS.dailyByDate.queryKeys);
+    const q = strictQuery(req, V1_OPERATIONS.dailyByDate.queryKeys);
     const date = (req.params as { date: string }).date;
     if (!isValidDate(date)) throw new QueryError("date must be a real YYYY-MM-DD calendar date.");
-    const body = await v1Daily(date);
+    const body = await v1Daily(date, enumParam(q.topic, "topic", ["ai", "security"] as const, "ai"));
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: `No daily report exists for ${date}.`, cacheControl: "public, max-age=60" });
     return sendV1(req, reply, body, { etagPrefix: "v1-daily", cacheControl: V1_OPERATIONS.dailyByDate.cacheControl });
   }));

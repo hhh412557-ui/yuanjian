@@ -1,3 +1,5 @@
+import { isDailyKind } from "@yuanjian/contracts/reports";
+import { PillTabs } from "../../components/ui/Tabs";
 import { useState, type ReactNode } from "react";
 import type { ReportNavigationEntry, ReportKind } from "@yuanjian/contracts/site";
 import { BarButton, PhoneBar, type BackTarget } from "../../components/shell/PhoneBar";
@@ -46,7 +48,10 @@ export function ReportLayout({ kind, index, current, today, outline = [], back, 
             {outline.length > 0 && <OutlineSheet title="本期目录" open={outlineOpen} onClose={() => setOutlineOpen(false)} outline={outline} />}
           </>
         )}
-        <div className="w-full lg:max-w-[1160px]">{children}</div>
+        <div className="w-full lg:max-w-[1160px]">
+          {isDailyKind(kind) && <div className="flex justify-start border-b border-line py-4 lg:mb-5 lg:pt-0"><PillTabs label="日报主题" active={kind} layoutId="daily-topic" items={[{ key: "daily", label: "AI 日报", to: "/daily" }, { key: "security-daily", label: "网安日报", to: "/security-daily" }]} /></div>}
+          {children}
+        </div>
       </div>
     </div>
   );

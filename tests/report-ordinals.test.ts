@@ -14,7 +14,7 @@ import { buildApp } from "../apps/api/src/app.ts";
 
 const T = tag();
 const app = await buildApp();
-const baseline = { daily: 0, weekly: 0, monthly: 0 };
+const baseline = { "security-daily": 0, daily: 0, weekly: 0, monthly: 0 };
 let year: number;
 let daily: string[];
 let weekly: string[];

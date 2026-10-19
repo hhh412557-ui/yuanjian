@@ -600,7 +600,7 @@
       "get": {
         "operationId": "dailies",
         "summary": "List daily-report archive entries",
-        "description": "Date index of past daily reports, newest first. Reports are published once a day at {{dailyTime}} Asia/Shanghai, so checking this more than a few times a day is wasted work.",
+        "description": "Date index of past daily reports, newest first. Reports are published once a day at {{dailyTime}} Asia/Shanghai, so checking this more than a few times a day is wasted work. Set topic=security for 网安日报. Missing dates never fall back to another issue or topic.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ActorUserAgent"
@@ -617,6 +617,20 @@
               "maximum": 180,
               "default": 30
             }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ai",
+                "security"
+              ],
+              "default": "ai"
+            },
+            "description": "AI daily by default; use security for the independent cybersecurity daily."
           }
         ],
         "responses": {
@@ -768,7 +782,7 @@
       "get": {
         "operationId": "latestDaily",
         "summary": "Get the latest daily report",
-        "description": "The most recent daily report, published once a day at {{dailyTime}} Asia/Shanghai. A client that only wants the daily digest should wake up shortly after {{dailyTime}} rather than poll around the clock. Agent or tool runtimes that cache a stable URL beyond HTTP cache headers should first request /api/v1/dailies?limit=1 and then fetch /api/v1/dailies/{returned-date}; never guess a date.",
+        "description": "The most recent daily report, published once a day at {{dailyTime}} Asia/Shanghai. A client that only wants the daily digest should wake up shortly after {{dailyTime}} rather than poll around the clock. Agent or tool runtimes that cache a stable URL beyond HTTP cache headers should first request /api/v1/dailies?limit=1 and then fetch /api/v1/dailies/{returned-date}; never guess a date. Set topic=security for 网安日报. Missing dates never fall back to another issue or topic.",
         "responses": {
           "200": {
             "description": "OK",
@@ -936,6 +950,20 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ai",
+                "security"
+              ],
+              "default": "ai"
+            },
+            "description": "AI daily by default; use security for the independent cybersecurity daily."
           }
         ]
       }
@@ -944,7 +972,7 @@
       "get": {
         "operationId": "dailyByDate",
         "summary": "Get a daily report by Shanghai calendar date",
-        "description": "A single past daily report by Asia/Shanghai calendar date (YYYY-MM-DD). Each date identifies a fixed edition, but corrections and withdrawn citations can change its public content. Respect Cache-Control and revalidate with If-None-Match before reusing an expired copy; do not cache a report indefinitely.",
+        "description": "A single past daily report by Asia/Shanghai calendar date (YYYY-MM-DD). Each date identifies a fixed edition, but corrections and withdrawn citations can change its public content. Respect Cache-Control and revalidate with If-None-Match before reusing an expired copy; do not cache a report indefinitely. Set topic=security for 网安日报. Missing dates never fall back to another issue or topic.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ActorUserAgent"
@@ -960,6 +988,20 @@
               "type": "string",
               "format": "date"
             }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ai",
+                "security"
+              ],
+              "default": "ai"
+            },
+            "description": "AI daily by default; use security for the independent cybersecurity daily."
           }
         ],
         "responses": {
@@ -2904,6 +2946,20 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ai",
+                "security"
+              ],
+              "default": "ai"
+            },
+            "description": "AI daily by default; use security for the independent cybersecurity daily."
           }
         ],
         "responses": {
@@ -2931,14 +2987,15 @@
           "503": {
             "$ref": "#/components/responses/Unavailable"
           }
-        }
+        },
+        "description": " Set topic=security for 网安日报. Missing dates never fall back to another issue or topic."
       }
     },
     "/api/v1/agent/daily/{date}": {
       "get": {
         "operationId": "agentDaily",
         "summary": "A dated daily report as an agent answer",
-        "description": "A real YYYY-MM-DD date; a date without a report is 404, never another day's report.",
+        "description": "A real YYYY-MM-DD date; a date without a report is 404, never another day's report. Set topic=security for 网安日报. Missing dates never fall back to another issue or topic.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ActorUserAgent"
@@ -2954,6 +3011,20 @@
               "type": "string",
               "format": "date"
             }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ai",
+                "security"
+              ],
+              "default": "ai"
+            },
+            "description": "AI daily by default; use security for the independent cybersecurity daily."
           }
         ],
         "responses": {
@@ -4208,6 +4279,43 @@
                       },
                       "attribution": {
                         "$ref": "#/components/schemas/Attribution"
+                      },
+                      "security": {
+                        "type": "object",
+                        "properties": {
+                          "signals": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "label",
+                                "evidence",
+                                "sourceUrl"
+                              ],
+                              "properties": {
+                                "label": {
+                                  "type": "string"
+                                },
+                                "evidence": {
+                                  "type": "string",
+                                  "description": "Excerpt from source material; source claim, not independent verification."
+                                },
+                                "sourceUrl": {
+                                  "type": "string",
+                                  "format": "uri"
+                                }
+                              }
+                            }
+                          },
+                          "action": {
+                            "type": "string",
+                            "description": "General verification advice; not an inferred product-specific fix."
+                          }
+                        },
+                        "required": [
+                          "signals",
+                          "action"
+                        ]
                       }
                     }
                   }
@@ -4253,6 +4361,17 @@
                 }
               }
             }
+          },
+          "topic": {
+            "type": "string",
+            "const": "security",
+            "description": "Present for the independent cybersecurity daily; omitted for the existing AI response."
+          },
+          "coverageNotice": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

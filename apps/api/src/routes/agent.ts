@@ -68,17 +68,17 @@ export function registerAgent(app: FastifyInstance) {
   }));
 
   app.get("/api/v1/agent/daily", publicHandler(async (req, reply) => {
-    strictQuery(req, []);
-    const res = await dailyWithNotes("latest");
+    const q = strictQuery(req, ["topic"]);
+    const res = await dailyWithNotes("latest", enumParam(q.topic, "topic", ["ai", "security"] as const, "ai"));
     if (!res) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "还没有发布过日报。" });
     return markdown(req, reply, dailyAnswer(res.body.report, "http", res.notes), "agent-daily", V1_OPERATIONS.latestDaily.cacheControl);
   }));
 
   app.get("/api/v1/agent/daily/:date", publicHandler(async (req, reply) => {
-    strictQuery(req, []);
+    const q = strictQuery(req, ["topic"]);
     const date = (req.params as { date: string }).date;
     if (!isValidDate(date)) throw new QueryError("date must be a real YYYY-MM-DD calendar date.");
-    const res = await dailyWithNotes(date);
+    const res = await dailyWithNotes(date, enumParam(q.topic, "topic", ["ai", "security"] as const, "ai"));
     if (!res) return sendProblem(req, reply, { status: 404, code: "not_found", detail: `没有 ${date} 的日报；不要换一天冒充。`, cacheControl: "public, max-age=60" });
     return markdown(req, reply, dailyAnswer(res.body.report, "http", res.notes), "agent-daily", V1_OPERATIONS.dailyByDate.cacheControl);
   }));

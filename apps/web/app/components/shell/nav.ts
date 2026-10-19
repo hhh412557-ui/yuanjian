@@ -74,7 +74,7 @@ export function sidebar(): Array<{ title: string; items: NavItem[] }> {
 /** A sidebar entry is lit on its pages; 日报 also covers weekly and monthly reports. */
 export function sidebarIsActive(item: NavItem, pathname: string): boolean {
   if (item.end) return pathname === item.to;
-  if (item.to === "/daily") return /^\/(daily|weekly|monthly)(\/|$)/.test(pathname);
+  if (item.to === "/daily") return /^\/(daily|security-daily|weekly|monthly)(\/|$)/.test(pathname);
   return pathname === item.to || pathname.startsWith(`${item.to}/`);
 }
 

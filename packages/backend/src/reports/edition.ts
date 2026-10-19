@@ -6,6 +6,8 @@
 // carried even when none of its reports was selected; entries rank by importance (score, the day's
 // independent participants, first-hand), and the first one leads. Sections are the industry pack's
 // (industry/taxonomy.ts CATEGORIES).
+import type { DailyKind, SecurityContext } from "@yuanjian/contracts/reports";
+import { isSecurityDailyCandidate, securityContext, securityPriority, traceableSource } from "./security-scope.ts";
 import { addDays } from "@yuanjian/contracts/time";
 import { CATEGORIES } from "@yuanjian/industry/taxonomy";
 import { sql } from "../db.ts";
@@ -59,6 +61,7 @@ export type RelatedReport = Pick<ReportEntry, "itemId" | "factId" | "storyPublic
 
 /** One event of a daily as stored. */
 export interface DailyEntry extends ReportEntry {
+  security?: SecurityContext;
   /** Sources that reported the event by the cutoff, this one included. */
   sources: number;
   related?: RelatedReport[];
@@ -209,9 +212,9 @@ export function citedIn(content: Record<string, any>): Array<Record<string, any>
  * and their events with the latest issue and headline that covered each. Facts and events are also
  * read from the cited reports' current grouping, so a later merge or regrouping still counts.
  */
-export async function dailyMemory(date: string): Promise<{ keys: Set<string>; stories: Map<number, { key: string; title: string }> }> {
+export async function dailyMemory(date: string, kind: DailyKind = "daily"): Promise<{ keys: Set<string>; stories: Map<number, { key: string; title: string }> }> {
   const issues = await sql<{ key: string; content: Record<string, any> }[]>`
-    SELECT key, content FROM reports WHERE kind = 'daily' AND key < ${date} AND key >= ${addDays(date, -MEMORY_DAYS)} ORDER BY key DESC`;
+    SELECT key, content FROM reports WHERE kind = ${kind} AND key < ${date} AND key >= ${addDays(date, -MEMORY_DAYS)} ORDER BY key DESC`;
   const keys = new Set<string>();
   const cited = new Map<string, { key: string; title: string }>();
   for (const issue of issues) {
@@ -274,7 +277,11 @@ async function missedFacts(start: Date, end: Date): Promise<Array<{ key: string;
 }
 
 /** The window's public reports the editors scored: none means judging did not run there, not a quiet day. */
-async function judgedReports(start: Date, end: Date): Promise<number> {
+async function judgedReports(start: Date, end: Date, kind: DailyKind): Promise<number> {
+  if (kind === "security-daily") {
+    const rows = await sql<{ category: string | null; title: string; summary: string | null; tags: string[] }[]>`SELECT p.category,p.title,p.summary,p.tags FROM publications p WHERE ${listedCondition(end)} AND p.score IS NOT NULL AND NOT p.backfill AND p.timeline_at >= ${start} AND p.timeline_at < ${end}`;
+    return rows.filter(isSecurityDailyCandidate).length;
+  }
   const [row] = await sql<{ n: number }[]>`
     SELECT count(*)::int AS n FROM publications p
     WHERE ${listedCondition(end)} AND p.score IS NOT NULL AND NOT p.backfill AND p.timeline_at >= ${start} AND p.timeline_at < ${end}`;
@@ -297,11 +304,12 @@ interface Fact { key: string; rows: ReportRow[]; selected: boolean; sources: str
  * The daily's events for the window [start, end), most important first, before the editors' pass:
  * selected reports and missed facts, minus what the week's issues already carried, one entry per event.
  */
-export async function dailyEdition(date: string, start: Date, end: Date): Promise<{ entries: EditionEntry[]; stats: Record<string, number> }> {
-  const [memory, selected, missed, judged] = await Promise.all([dailyMemory(date), periodReports(start, end), missedFacts(start, end), judgedReports(start, end)]);
-  const aiSelected = selected.filter(isAiDailyCandidate);
+export async function dailyEdition(date: string, start: Date, end: Date, kind: DailyKind = "daily"): Promise<{ entries: EditionEntry[]; stats: Record<string, number> }> {
+  const [memory, selected, missed, judged] = await Promise.all([dailyMemory(date, kind), periodReports(start, end), missedFacts(start, end), judgedReports(start, end, kind)]);
+  const eligible = (r: ReportRow) => kind === "security-daily" ? isSecurityDailyCandidate(r) && traceableSource(r.url) : isAiDailyCandidate(r);
+  const aiSelected = selected.filter(eligible);
   const aiMissed = missed
-    .map((fact) => ({ ...fact, rows: fact.rows.filter(isAiDailyCandidate) }))
+    .map((fact) => ({ ...fact, rows: fact.rows.filter(eligible) }))
     .filter((fact) => fact.rows.length > 0);
   const raw = [
     ...[...groupBy(aiSelected, factKeyOf)].map(([key, rows]) => ({ key, rows, selected: true })),
@@ -340,6 +348,9 @@ export async function dailyEdition(date: string, start: Date, end: Date): Promis
   ]);
   const participants = new Map(talk.map((t) => [t.story_id, t.participants]));
 
+  const evidenceIds = kind === "security-daily" ? [...new Set(facts.flatMap(f => f.rows.map(r => r.id)))] : [];
+  const evidenceRows = evidenceIds.length ? await sql<{ id: string; source_text: string }[]>`SELECT id,concat_ws(E'\n',title,coalesce(body_text,excerpt)) AS source_text FROM articles WHERE id = ANY(${evidenceIds}::text[])` : [];
+  const evidence = new Map(evidenceRows.map(r => [r.id, r.source_text]));
   const entries = events.map((fs): EditionEntry => {
     const ordered = [...fs].sort((a, b) => b.sources.length - a.sources.length || a.at - b.at || a.key.localeCompare(b.key));
     const reps = ordered.map((f) => pickRepresentative(f.rows));
@@ -350,6 +361,7 @@ export async function dailyEdition(date: string, start: Date, end: Date): Promis
     const score = Math.max(rep.score ?? 0, ...fs.filter((f) => f.selected).flatMap((f) => f.rows.map((r) => r.score ?? 0)));
     const entry: DailyEntry = {
       ...reportEntry(rep),
+      ...(kind === "security-daily" ? { security: securityContext({ title: rep.title, summary: rep.summary, sourceUrl: rep.url, sourceText: evidence.get(rep.id) }) } : {}),
       sources: sourceIds.size,
       ...(reps.length > 1 ? { related: reps.slice(1).map((r) => asRelated(reportEntry(r))) } : {}),
       ...(previous ? { followUp: previous.key } : {}),
@@ -367,7 +379,7 @@ export async function dailyEdition(date: string, start: Date, end: Date): Promis
       }),
     };
   });
-  entries.sort((a, b) => b.importance - a.importance || a.entry.itemId.localeCompare(b.entry.itemId));
+  entries.sort((a, b) => (kind === "security-daily" ? securityPriority(b.entry.security!, b.category) - securityPriority(a.entry.security!, a.category) : 0) || b.importance - a.importance || a.entry.itemId.localeCompare(b.entry.itemId));
   return {
     entries,
     stats: { judgedReports: judged, selectedReports: aiSelected.length, facts: raw.length, repeatsSuppressed: raw.length - kept.length, fillIns: kept.filter((f) => !f.selected).length, events: entries.length },
@@ -381,7 +393,7 @@ export async function dailyEdition(date: string, start: Date, end: Date): Promis
  * then the most important entries in full, at most two per source, and the next ones as flashes. The
  * first entry leads the issue and the next three are its highlights.
  */
-export function arrangeDaily(entries: EditionEntry[]): { main: EditionEntry[]; flashes: EditionEntry[]; stats: Record<string, number> } {
+export function arrangeDaily(entries: EditionEntry[], kind: DailyKind = "daily"): { main: EditionEntry[]; flashes: EditionEntry[]; stats: Record<string, number> } {
   const byStory = new Map(entries.filter((e) => e.storyId !== null).map((e) => [e.storyId!, e]));
   const under = new Map<EditionEntry, EditionEntry[]>();
   for (const e of entries) {
@@ -406,11 +418,11 @@ export function arrangeDaily(entries: EditionEntry[]): { main: EditionEntry[]; f
   const perSource = new Map<string, number>();
   for (const e of live) {
     const n = perSource.get(e.entry.sourceId) ?? 0;
-    if (main.length < MAIN_ENTRIES && n < PER_SOURCE && full(e)) {
+    if (main.length < (kind === "security-daily" ? 8 : MAIN_ENTRIES) && n < PER_SOURCE && full(e)) {
       main.push(e);
       perSource.set(e.entry.sourceId, n + 1);
     } else rest.push(e);
   }
-  const flashes = rest.slice(0, FLASH_ENTRIES);
+  const flashes = rest.slice(0, kind === "security-daily" ? 0 : FLASH_ENTRIES);
   return { main, flashes, stats: { roundupsFolded: folded.size, followUpsAsFlashes: live.filter((e) => !full(e)).length, left: rest.length - flashes.length } };
 }

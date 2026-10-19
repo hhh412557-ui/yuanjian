@@ -187,6 +187,7 @@ export const REPORTS = {
   motto: "信息精选",
   /** 每种报告页面的描述（搜索结果、分享卡片），不带句号；llms.txt 介绍周报、月报时也用它。 */
   descriptions: {
+    "security-daily": "每天发布的网安精编日报，关注漏洞、攻击事件和安全治理",
     daily: `${SITE.name} ${EDITION_WHEN.daily}（北京时间）发布的 AI 领域精编日报`,
     weekly: "每周信息综合回顾",
     monthly: "每月信息盘点",
@@ -236,6 +237,7 @@ export const CARDS: Record<string, { kicker: string; title: string; subtitle: st
   site: { kicker: "每日信息精选", title: SITE.tagline, subtitle: SITE.description },
   all: { kicker: "全部动态", title: "所有信源的最新动态，一站看完", subtitle: "按时间汇总各信源的最新动态，可按类别与标签筛选。" },
   hot: { kicker: "热点榜", title: "过去 48 小时，大家在讨论什么", subtitle: "热度指数、趋势与组成热度的公开来源。", accent: "hot" },
+  "security-daily": { kicker: "网安日报", title: "每天一份值得关注的网安动态", subtitle: "漏洞、攻击事件、政策与研究，按事件整理并保留原始来源。" },
   daily: { kicker: "AI 日报", title: `每天 ${spokenTime(EDITION_TIMES.daily)}，一份读得完的 AI 信息精选`, subtitle: "只收录与人工智能直接相关的模型、产品、技术与产业动态。" },
   weekly: { kicker: withSubject("周报"), title: `一周${REPORTS.entry.noun}，一次看清`, subtitle: "本周的主线、重要发布与值得回看的讨论。" },
   monthly: { kicker: withSubject("月报"), title: "一个月的变化", subtitle: "月度主线与关键事件回顾。" },

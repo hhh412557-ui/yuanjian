@@ -1,3 +1,4 @@
+import { isDailyKind } from "@yuanjian/contracts/reports";
 // Moving between reports: the archive column on desktop; on phones the kind switch in the bar
 // (ReportLayout) and recent-issue chips under it.
 import { IntentLink } from "../../components/ui/IntentLink";
@@ -15,7 +16,7 @@ export function KindSwitch({ kind, phone = false }: { kind: ReportKind; phone?: 
       size={phone ? "sm" : "md"}
       layoutId={phone ? "report-kind-phone" : "report-kind"}
       label="切换日报、周报、月报"
-      active={kind}
+      active={isDailyKind(kind) ? "daily" : kind}
       items={KINDS.map((k) => ({ key: k, label: KIND_LABEL[k], to: KIND_PATH[k], resetScroll: phone, prefetch: 'intent' }))}
     />
   );
@@ -36,8 +37,8 @@ export function ReportArchive({ kind, index, current }: { kind: ReportKind; inde
           <ArchiveGroup key={g.id} g={g} kind={kind} current={current} initiallyOpen={g.id === openId} />
         ))}
       </nav>
-      {kind === "daily" && (
-        <IntentLink to="/daily/archive" className="flex h-12 shrink-0 items-center justify-between border-t border-line pl-1 pr-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:text-accent">
+      {isDailyKind(kind) && (
+        <IntentLink to={`${KIND_PATH[kind]}/archive`} className="flex h-12 shrink-0 items-center justify-between border-t border-line pl-1 pr-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:text-accent">
           日报合订本 <IconChevronRight size={14} />
         </IntentLink>
       )}
@@ -53,9 +54,9 @@ function ArchiveGroup({ g, kind, current, initiallyOpen }: {
   useEffect(() => setOpen(initiallyOpen), [initiallyOpen]);
   const [loaded, setLoaded] = useState<ReportNavigationEntry[] | null>(null);
   useEffect(() => {
-    if (!open || loaded || kind !== "daily" || !g.entries.some((e) => e.title === undefined)) return;
+    if (!open || loaded || !isDailyKind(kind) || !g.entries.some((e) => e.title === undefined)) return;
     const controller = new AbortController();
-    fetch(`/api/site/reports/daily/months/${g.id}`, { signal: controller.signal })
+    fetch(`/api/site/reports/${kind}/months/${g.id}`, { signal: controller.signal })
       .then((r) => r.ok ? r.json() : null)
       .then((data: ReportNavigationResponse | null) => { if (data && !controller.signal.aborted) setLoaded(data.items); })
       .catch(() => {});
@@ -70,7 +71,7 @@ function ArchiveGroup({ g, kind, current, initiallyOpen }: {
         <span className="flex-1 font-semibold">{g.label}</span>
         <span className="num text-[11.5px] text-ink-4">{g.entries.length}</span>
       </summary>
-      {(kind !== "daily" || open) && <ul className="space-y-0.5 pb-3">
+      {(!isDailyKind(kind) || open) && <ul className="space-y-0.5 pb-3">
         {entries.map((e) => {
           const on = e.key === current;
           return (
@@ -92,7 +93,7 @@ function ArchiveGroup({ g, kind, current, initiallyOpen }: {
           );
         })}
       </ul>}
-      {kind === "daily" && !open && <noscript><a href="/daily/archive">查看完整日报归档</a></noscript>}
+      {isDailyKind(kind) && !open && <noscript><a href={`${KIND_PATH[kind]}/archive`}>查看完整日报归档</a></noscript>}
     </details>
   );
 }
@@ -100,7 +101,7 @@ function ArchiveGroup({ g, kind, current, initiallyOpen }: {
 /** Phones, under the bar: the three latest issues and a way further back. */
 export function ReportPhoneNav({ kind, index, current, today }: { kind: ReportKind; index: ReportNavigationEntry[]; current: string | null; today: string }) {
   const recent = index.slice(0, 3);
-  const earlier = kind === "daily" ? "/daily/archive" : "#report-history";
+  const earlier = isDailyKind(kind) ? `${KIND_PATH[kind]}/archive` : "#report-history";
   const chip = "inline-flex h-11 shrink-0 items-center rounded-full border px-4 text-[13px] transition-colors";
   if (recent.length === 0) return null;
   return (
@@ -114,7 +115,7 @@ export function ReportPhoneNav({ kind, index, current, today }: { kind: ReportKi
         );
       })}
       {index.length > 3 && (
-        <IntentLink to={earlier} viewTransition={kind === "daily"} className={`${chip} border-line-strong bg-surface text-ink-2 active:bg-bg-sunk`}>
+        <IntentLink to={earlier} viewTransition={isDailyKind(kind)} className={`${chip} border-line-strong bg-surface text-ink-2 active:bg-bg-sunk`}>
           更早
         </IntentLink>
       )}

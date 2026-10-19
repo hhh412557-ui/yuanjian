@@ -266,9 +266,11 @@ export interface StoryDetail {
 
 // Reports (daily / weekly / monthly)
 
-export type ReportKind = "daily" | "weekly" | "monthly";
+import type { ReportKind, SecurityContext } from "./reports.ts";
+export type { ReportKind } from "./reports.ts";
 
 export interface ReportCitation {
+  security?: SecurityContext;
   itemId: string | null;
   title: string;
   summary: string | null;
@@ -290,6 +292,7 @@ export interface ReportCitation {
 }
 
 export interface ReportDetail {
+  coverageNotice?: string;
   kind: ReportKind;
   key: string;
   /** The issue's place among the existing issues of its kind, oldest first ("第 N 期"). */

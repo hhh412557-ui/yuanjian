@@ -188,6 +188,12 @@ Docker 默认打开 <http://localhost:3100>；宿主机 `3100` 映射到 Web 容
 
 > 元见的公开接口（MCP、RSS、公开 API）读的是同一份数据，各出口内容保持一致。
 
+## AI 日报与网安日报
+
+“信息日报”内可切换 AI 日报（`/daily`）与网安日报（`/security-daily`）。两份日报使用独立日期归档与期号；网安日报收录可追溯的安全事件，每期最多 8 件、每个主来源最多 2 件，内容不足时按实际数量发布。没有可靠审核输入时不生成“无风险”结论。
+
+MCP 调用 `yuanjian_get_daily({"topic":"security"})` 获取网安日报，省略 topic 仍返回 AI 日报；可附加 `date`。公开 API 为 `/api/v1/dailies/latest?topic=security`，RSS 为 `/feed/security-daily.xml`。现有周报、月报继续汇编 AI 日报，暂不生成网安周报或月报。
+
 ## 内容与数据边界
 
 - 只使用**公开信源**；不接入暗网、泄露数据或敏感权限内容。

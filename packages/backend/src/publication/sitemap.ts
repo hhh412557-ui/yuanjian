@@ -29,6 +29,8 @@ async function build(at: Date): Promise<string> {
   entries.push(
     { loc: "/", lastmod: now, changefreq: "hourly", priority: 1 },
     { loc: "/all", lastmod: now, changefreq: "hourly", priority: 0.9 },
+    { loc: "/security-daily", changefreq: "daily", priority: 0.9 },
+    { loc: "/security-daily/archive", changefreq: "daily", priority: 0.7 },
     { loc: "/daily", lastmod: latestDaily?.t, changefreq: "daily", priority: 0.9 },
     { loc: "/hot", lastmod: now, changefreq: "hourly", priority: 0.9 },
     { loc: "/daily/archive", lastmod: latestDaily?.t, changefreq: "daily", priority: 0.7 },

@@ -320,3 +320,26 @@ cd apps/web && NODE_ENV=production node --env-file=../../.env server.ts   # 网�
 三个进程要一直运行，生产环境用 systemd 或 pm2 守护（守护配置里同样设 `NODE_ENV=production`）。停止 worker 时至少给它 210 秒（systemd 的 `TimeoutStopSec`、pm2 的 `kill_timeout`），让进行中的付费调用收尾；被提前杀掉的调用结果不明，要等至少半小时自动放行后才会重试。
 
 开发时用带热更新的方式：`npm run dev:api`、`npm run dev:worker`、`npm run dev:web`。开发时想免登录进后台，在 `.env` 里设 `DEV_AUTH_ROLE=admin`（生产环境会拒绝启动）。
+
+
+## 2026-10-19：独立网安日报
+
+新增 `/security-daily`、`/security-daily/archive`、`/security-daily/YYYY-MM-DD`。AI 日报保留 `/daily`。数据库仍使用 `reports`，网安刊物的 kind 为 `security-daily`，与 AI 的 `daily` 分别按 `(kind,key)` 唯一存储。
+
+升级先运行迁移，再重启 API、Web、Worker。0060–0062 分步扩展并验证 reports.kind 的约束，每个迁移只有一条语句，不修改历史记录或已有期号。不要修改已执行迁移，也不要删除数据库卷。
+
+```powershell
+Set-Location 'D:\永信至诚01\yxzc'
+docker compose build api
+if ($LASTEXITCODE -ne 0) { throw '镜像构建失败' }
+# 只迁移，不运行 seed；本次不需要改变业务信源配置。
+docker compose run --rm --no-deps setup node scripts/migrate.ts
+if ($LASTEXITCODE -ne 0) { throw '迁移失败，保留原服务并检查日志' }
+docker compose up -d --no-build --no-deps api web worker
+```
+
+Worker 在既有日报出刊时间之后每半小时补做，先尝试各刊物最新一期，再补历史缺期。新安装尚无网安历史时只生成当前应出一期；空数据不会生成风险结论。页面和 MCP 请求不会触发模型或成刊。MCP 客户端需重连以获取新增 topic 参数；默认仍是 AI 日报。
+
+回退：保留当前数据库及扩展约束，切回支持多刊读取的上一稳定镜像。若要退回完全不认识 `security-daily` 的旧版本，需要先备份、隔离新刊数据并单独验证旧版读取行为，不能直接收紧约束或删新刊记录。扩展约束本身无需回滚。
+
+首次上线检查：`/api/site/reports/security-daily/latest-page` 可返回 report:null（表示尚未出刊），实际生成后 `/api/v1/dailies/latest?topic=security` 应返回独立日期和 `/security-daily/` 链接。按日期查不到返回 404，不得用 AI 刊或另一日期代替。风险状态只是原始资料中的有出处陈述，不能视为人工独立核实。

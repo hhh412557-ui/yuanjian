@@ -1,3 +1,4 @@
+import { isDailyKind, REPORT_LABELS } from "@yuanjian/contracts/reports";
 import { data, useLoaderData } from "react-router";
 import type { Route } from "./+types/report-detail";
 import type { ReportDetail, ReportNavigationResponse, ReportKind } from "@yuanjian/contracts/site";
@@ -16,6 +17,7 @@ export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 const PATTERN: Record<ReportKind, RegExp> = {
+  "security-daily": /^\d{4}-\d{2}-\d{2}$/,
   daily: /^\d{4}-\d{2}-\d{2}$/,
   weekly: /^\d{4}-W\d{2}$/,
   monthly: /^\d{4}-\d{2}$/,
@@ -38,7 +40,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
   const description = r.lead?.leadParagraph ?? r.overview?.slice(0, 150) ?? `${SITE.name} ${r.key} ${subjectAfter("的", KIND_LABEL[r.kind])}。`;
   const path = `/${r.kind}/${r.key}`;
   return [...pageMeta({
-    title: r.kind === "daily" ? `${withSubject("日报")} ${r.key}` : r.title.replace(`${SITE.name} ${KIND_LABEL[r.kind]}`, withSubject(KIND_LABEL[r.kind])),
+    title: isDailyKind(r.kind) ? `${REPORT_LABELS[r.kind]} ${r.key}` : r.title.replace(`${SITE.name} ${KIND_LABEL[r.kind]}`, withSubject(KIND_LABEL[r.kind])),
     description,
     path,
     image: `/og/reports/${r.kind}/${r.key}.png`,
