@@ -75,8 +75,12 @@ export interface CallerProfile {
   goal: TrialSurveyGoalId[];
 }
 
-function tokenHash(token: string): string {
+export function mcpTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
+}
+
+export function newMcpToken(): string {
+  return `yuanjian_${randomBytes(48).toString("base64url")}`;
 }
 
 function normalizeToken(value: unknown): string | null {
@@ -174,7 +178,7 @@ export async function findMcpProfileByToken(token: string): Promise<McpProfile |
   const [row] = await sql<ProfileRow[]>`
     SELECT id, label, themes, survey, source, created_at, updated_at
     FROM mcp_profiles
-    WHERE token_hash = ${tokenHash(token)}
+    WHERE token_hash = ${mcpTokenHash(token)} AND revoked_at IS NULL
     LIMIT 1`;
   if (!row) return null;
   void sql`UPDATE mcp_profiles SET last_used_at = now() WHERE id = ${row.id}`.catch(() => {});
@@ -202,9 +206,9 @@ export async function upsertMcpProfile(input: UpsertMcpProfileInput): Promise<Up
     if (!existing) throw new McpProfileRejected(401, "unauthorized", "Token 无效或已过期。");
     const profile = themes.length && survey ? await updateProfile(existing.id, themes, survey, label) : existing;
     if (input.rotate === true) {
-      const rotated = `yuanjian_${randomBytes(48).toString("base64url")}`;
+      const rotated = newMcpToken();
       const [row] = await sql<ProfileRow[]>`
-        UPDATE mcp_profiles SET token_hash = ${tokenHash(rotated)}, token_prefix = ${rotated.slice(0, 16)}, updated_at = now()
+        UPDATE mcp_profiles SET token_hash = ${mcpTokenHash(rotated)}, token_prefix = ${rotated.slice(0, 16)}, revoked_at = NULL, updated_at = now()
         WHERE id = ${profile.id}
         RETURNING id, label, themes, survey, source, created_at, updated_at`;
       if (!row) throw new Error("MCP profile disappeared while rotating its token");
@@ -217,11 +221,11 @@ export async function upsertMcpProfile(input: UpsertMcpProfileInput): Promise<Up
   const finalLabel = label ?? normalizeLabel(undefined, input.source);
 
   for (let attempt = 0; attempt < 5; attempt++) {
-    const issuedToken = `yuanjian_${randomBytes(48).toString("base64url")}`;
+    const issuedToken = newMcpToken();
     try {
       const [row] = await sql<ProfileRow[]>`
         INSERT INTO mcp_profiles (id, token_hash, token_prefix, label, themes, survey, source)
-        VALUES (${randomUUID()}, ${tokenHash(issuedToken)}, ${issuedToken.slice(0, 16)}, ${finalLabel}, ${themes}, ${sql.json(surveyJson(survey))}, ${input.source})
+        VALUES (${randomUUID()}, ${mcpTokenHash(issuedToken)}, ${issuedToken.slice(0, 16)}, ${finalLabel}, ${themes}, ${sql.json(surveyJson(survey))}, ${input.source})
         RETURNING id, label, themes, survey, source, created_at, updated_at`;
       if (!row) throw new Error("MCP profile was not created");
       return { token: issuedToken, issued: true, profile: profileFromRow(row) };

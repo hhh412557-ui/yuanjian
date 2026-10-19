@@ -311,6 +311,26 @@ export interface AdminSettings {
   budgets: AdminBudget[];
 }
 
+// MCP topic profiles and bearer credentials. The raw token is never returned by a list endpoint.
+export interface AdminMcpProfileRow {
+  id: string;
+  label: string;
+  token_prefix: string;
+  themes: string[];
+  categories: string[];
+  source: "web" | "mcp";
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  last_used_at: Timestamp | null;
+  revoked_at: Timestamp | null;
+  status: "active" | "revoked";
+}
+
+export interface AdminMcpProfiles {
+  rows: AdminMcpProfileRow[];
+  total: number;
+}
+
 // Models and evaluation
 
 export interface AdminModelUsage {

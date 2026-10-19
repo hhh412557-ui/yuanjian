@@ -30,6 +30,8 @@ MCP_TOKENS=负责人:yuanjian_aaa:vulnerability|threat-intel;同事A:yuanjian_bb
 
 这里的 `label` 只用于日志识别，日志会记录“负责人”或“同事A”，不会记录实际 token；`token` 是发给 MCP 客户端的 Bearer 凭据；主题可以填 P0-1 主题 ID，也兼容公开 API 的 `category` 值。预配置 Token 连接成功后，服务会把该 token 对应的主题画像写入 MCP `instructions`，Agent 会优先按这些 category 取数。没有 Token 的新 MCP 连接只开放主题初始化工具，完成问卷并确认后才会发放情报工具的 Token。`.env` 只保存在服务器，不要提交 Git，也不要把 token 放进网页前端。
 
+管理员登录 `/admin` 后，可在“主题 Token”页面查看画像的脱敏前缀、来源、主题、状态和最近使用时间，并执行撤销、轮换或删除。后台列表永远不返回原 Token；轮换产生的新 Token 只在当前操作结果中显示一次。撤销或删除后，原 MCP Bearer Token 会立即失效；原浏览器下一次访问首页时会清理 HttpOnly Cookie，并重新进入主题问卷。
+
 当前 MCP 地址是网站地址下的 `/api/mcp`，例如 `http://服务器地址:3100/api/mcp`，不是公网暴露的 `3001`。Docker 的 `3001` 只绑定 `127.0.0.1` 给本地开发 Web 复用；如果使用域名和 HTTPS，则客户端连接 `https://域名/api/mcp`。
 
 配置完成后启动：

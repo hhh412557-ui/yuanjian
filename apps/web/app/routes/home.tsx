@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { redirect, useLoaderData } from "react-router";
 import type { Route } from "./+types/home";
 import type { TimelineResponse } from "@yuanjian/contracts/site";
@@ -9,7 +10,7 @@ import { Timeline } from "../features/feed/Timeline";
 import { HotTopics } from "../features/feed/HotTopics";
 import { ActiveFilters, CategoryTabs, FeedBar, SearchField } from "../features/feed/Filters";
 import { QuestionnaireGate } from "../features/trial/QuestionnaireGate";
-import { useOnboardingState } from "../lib/local-state";
+import { resetOnboarding, useOnboardingState } from "../lib/local-state";
 
 export const handle: Screen = { tab: "featured", name: "精选" };
 export { pageHeaders as headers } from "../lib/api.server";
@@ -38,10 +39,48 @@ export function meta({ loaderData }: Route.MetaArgs) {
   return pageMeta({ path, jsonLd: path === "/" ? [...siteLd(), itemListLd("/", "精选", titles)] : undefined });
 }
 
+// Keep an already verified reader visible on same-document offline returns.
+// A reload starts fresh and checks revocation again; no credential or validity is persisted.
+let verifiedTopics: string | null = null;
+
 export default function Home() {
   const { data, filters } = useLoaderData<typeof loader>();
   const onboarding = useOnboardingState();
-  if (!onboarding.completed) return <QuestionnaireGate />;
+  const [profileStatus, setProfileStatus] = useState<"checking" | "valid" | "invalid" | "error">(onboarding.completed ? "checking" : "invalid");
+  const topicsKey = onboarding.topics.join(",");
+
+  useEffect(() => {
+    if (!onboarding.completed) {
+      setProfileStatus("invalid");
+      return;
+    }
+    const controller = new AbortController();
+    setProfileStatus(verifiedTopics === topicsKey ? "valid" : "checking");
+    fetch("/api/site/mcp-profile", { credentials: "same-origin", cache: "no-store", signal: controller.signal })
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        if (response.ok) {
+          verifiedTopics = topicsKey;
+          setProfileStatus("valid");
+          return;
+        }
+        if (response.status === 404) {
+          verifiedTopics = null;
+          resetOnboarding(onboarding.topics);
+          setProfileStatus("invalid");
+          return;
+        }
+        setProfileStatus("error");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setProfileStatus(verifiedTopics === topicsKey ? "valid" : "error");
+      });
+    return () => controller.abort();
+  }, [onboarding.completed, topicsKey]);
+
+  if (!onboarding.completed || profileStatus === "invalid") return <QuestionnaireGate />;
+  if (profileStatus === "checking") return <div className="flex min-h-[70vh] items-center justify-center px-4 py-16 text-center"><p className="text-[13.5px] text-ink-3">正在校验主题画像…</p></div>;
+  if (profileStatus === "error") return <div className="flex min-h-[70vh] items-center justify-center px-4 py-16 text-center"><div><h1 className="text-[20px] font-semibold text-ink">主题画像暂时无法校验</h1><p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">请刷新页面重试，或重新完成主题初始化。</p></div></div>;
   if (!data) return <div className="flex min-h-[70vh] items-center justify-center px-4 py-16 text-center"><div><h1 className="text-[20px] font-semibold text-ink">信息流暂时不可用</h1><p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">主题初始化已经完成，稍后重新加载即可继续阅读。</p></div></div>;
   const title = filters.tag ? `#${filters.tag}` : "精选";
   return (

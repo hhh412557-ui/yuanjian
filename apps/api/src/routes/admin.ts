@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { actorOf } from "@yuanjian/backend/admin/auth";
+import { deleteMcpProfile, listMcpProfiles, revokeMcpProfile, rotateMcpProfile } from "@yuanjian/backend/admin/mcp-profiles";
 import { navCounts } from "@yuanjian/backend/admin/navigation";
 import { listAudit } from "@yuanjian/backend/audit";
 import { importSelectBenchRun, listSelectBenchRuns, selectBenchRun } from "@yuanjian/backend/admin/selectbench";
@@ -104,6 +105,21 @@ export function registerAdmin(app: FastifyInstance) {
     return orNotFound(req, reply, await setTargetEnabled(param(req, "key"), !!b.enabled, b.reason, actorOf(admin)));
   }));
   app.put("/api/admin/budgets/:service", adminHandler(async (req, _reply, admin) => updateBudget(param(req, "service"), body(req) as never, actorOf(admin))));
+
+  // MCP topic profiles. The raw bearer token is returned only from rotate and never from list.
+  app.get("/api/admin/mcp-profiles", adminHandler(async () => listMcpProfiles()));
+  app.post("/api/admin/mcp-profiles/:id/revoke", adminHandler(async (req, reply, admin) => {
+    const b = body<{ reason: string }>(req);
+    return orNotFound(req, reply, await revokeMcpProfile(param(req, "id"), String(b.reason ?? ""), actorOf(admin)));
+  }));
+  app.post("/api/admin/mcp-profiles/:id/rotate", adminHandler(async (req, reply, admin) => {
+    const b = body<{ reason: string }>(req);
+    return orNotFound(req, reply, await rotateMcpProfile(param(req, "id"), String(b.reason ?? ""), actorOf(admin)));
+  }));
+  app.delete("/api/admin/mcp-profiles/:id", adminHandler(async (req, reply, admin) => {
+    const b = body<{ reason: string }>(req);
+    return orNotFound(req, reply, await deleteMcpProfile(param(req, "id"), String(b.reason ?? ""), actorOf(admin)));
+  }));
 
 
   // Models and evaluation

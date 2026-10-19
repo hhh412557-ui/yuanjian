@@ -32,6 +32,11 @@ function setProfileCookie(req: FastifyRequest, reply: import("fastify").FastifyR
   reply.header("Set-Cookie", `${PROFILE_COOKIE}=${token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${secure}`);
 }
 
+function clearProfileCookie(req: FastifyRequest, reply: import("fastify").FastifyReply) {
+  const secure = config.siteUrl.startsWith("https://") ? "; Secure" : "";
+  reply.header("Set-Cookie", `${PROFILE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
+}
+
 function responseProfile(profile: NonNullable<Awaited<ReturnType<typeof findMcpProfileByToken>>>) {
   return {
     profileId: profile.id,
@@ -54,7 +59,10 @@ export function registerMcpProfile(app: FastifyInstance) {
     if (!token) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "当前浏览器尚未绑定元见主题画像。" });
     try {
       const profile = await findMcpProfileByToken(token);
-      if (!profile) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "没有找到对应的主题画像。" });
+      if (!profile) {
+        clearProfileCookie(req, reply);
+        return sendProblem(req, reply, { status: 404, code: "not_found", detail: "没有找到对应的主题画像。" });
+      }
       setProfileCookie(req, reply, token);
       return reply.send(responseProfile(profile));
     } catch (error) {

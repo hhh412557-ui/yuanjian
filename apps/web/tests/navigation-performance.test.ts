@@ -48,6 +48,7 @@ const api=createServer((req,res)=>{
   res.setHeader('Content-Type','application/json');
   if(p==='/api/site/meta') return res.end(JSON.stringify({changelogVersion:'fixture'}));
   if(p==='/api/site/track'){res.statusCode=204;return res.end();}
+  if(p==='/api/site/mcp-profile')return res.end(JSON.stringify({profileId:'navigation-profile',themes:['ai-models']}));
   hits.push(req.url!);
   if(p===failing){res.statusCode=503;return res.end(JSON.stringify({code:'unavailable'}));}
   if(p==='/api/health')return res.end('{}');
