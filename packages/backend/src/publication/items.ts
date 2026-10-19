@@ -3,9 +3,11 @@
 import { CATEGORY_KEYS, toPublicApiCategory, webCategoryMembers, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@yuanjian/contracts/taxonomy";
 import type { FeedItemSummary, ItemSummary, MediaView, XPostView } from "@yuanjian/contracts/site";
 import { LIST_RANK, POLICY } from "@yuanjian/site";
+import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { isEmptyOrLinkOnly } from "../content/posts.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
+import { hostedMediaUrl, sourceMayPublishMedia } from "../media/policy.ts";
 import { displayTags, publicSourceName } from "./rules.ts";
 import { seatedCondition } from "./scope.ts";
 
@@ -33,9 +35,12 @@ export interface ItemRow {
   source_name: string;
   /** Participation mode of the source now (editorial, hot_signal, isolated). */
   source_mode: string;
+  source_id: string;
   x_post: Record<string, any> | null;
   author: string | null;
   language: string | null;
+  /** The row's own media (articles.media): a fed board's screenshot, used as the card's lead picture. */
+  media: Array<Record<string, any>> | null;
   story_public_id: string | null;
   story_title: string | null;
   zh_text: string | null;
@@ -48,7 +53,8 @@ export const ITEM_COLUMNS = sql`
   p.article_id AS id, p.title, p.original_title, p.summary, p.reason, p.category, p.tags, p.score,
   p.selected, p.seat, p.channel, p.url, p.published_at, p.discovered_at, p.timeline_at, p.visibility,
   p.body_mode, p.indexable, p.fact_id, s.name AS source_name, s.participation_mode AS source_mode,
-  a.x_post, a.author, a.language,
+  a.x_post, a.author, a.language, a.media,
+  p.source_id,
   st.public_id::text AS story_public_id, st.title AS story_title,
   CASE WHEN p.channel = 'x' THEN tr.body_text END AS zh_text, qt.text_zh AS quoted_zh`;
 
@@ -134,23 +140,33 @@ export function tagCondition(tag: string | null | undefined) {
   return sql`AND p.tags @> ${[tag]}::text[]`;
 }
 
+/**
+ * Media the site hosts itself is served as it is. The image proxy fetches its source over the network
+ * and refuses private addresses (lib/url.ts), so a self-hosted picture must never be routed through it;
+ * /uploads/… is served straight by the static route.
+ */
+function hostedImage(url: string | null | undefined): string | null {
+  return hostedMediaUrl(url, config.siteUrl);
+}
+
 function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
-  const url = proxiedImage(m.url, mode);
+  const hosted = hostedImage(m.url);
+  const url = hosted ?? proxiedImage(m.url, mode);
   if (!url) return null;
-  const srcSet = responsive ? proxiedImageSet(m.poster ?? m.url, mode === "full" ? "body" : "card") : null;
+  const srcSet = hosted ? null : responsive ? proxiedImageSet(m.poster ?? m.url, mode === "full" ? "body" : "card") : null;
   return {
     kind: m.kind === "video" ? "video" : "image",
     url,
-    ...(responsive && mode !== "full" ? { fullUrl: proxiedImage(m.url, "full")! } : {}),
+    ...(srcSet && mode !== "full" ? { fullUrl: proxiedImage(m.url, "full")! } : {}),
     ...(srcSet ? { srcSet } : {}),
     width: typeof m.width === "number" ? m.width : null,
     height: typeof m.height === "number" ? m.height : null,
     alt: m.alt ?? null,
-    poster: m.poster ? proxiedImage(m.poster, mode === "card" ? "card" : "thumb") : null,
+    poster: m.poster ? (hostedImage(m.poster) ?? proxiedImage(m.poster, mode === "card" ? "card" : "thumb")) : null,
   };
 }
 
-export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<ItemRow, "quoted_zh">>, compact = false, responsive = compact): XPostView | null {
+export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<ItemRow, "quoted_zh" | "source_id">>, compact = false, responsive = compact): XPostView | null {
   const x = row.x_post;
   if (!x) return null;
   const quoted = x.quoted && typeof x.quoted === "object"
@@ -159,7 +175,7 @@ export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<It
       translation: !isEmptyOrLinkOnly(String(x.quoted.text ?? "")) && row.quoted_zh && row.quoted_zh.trim() !== String(x.quoted.text ?? "").trim() ? row.quoted_zh : null,
     }
     : null;
-  const media = ((x.media ?? []) as Array<Record<string, any>>)
+  const media = ((sourceMayPublishMedia(row.source_id) ? (x.media ?? []) : []) as Array<Record<string, any>>)
     .map((raw) => ({ raw, view: mediaView(raw, compact || !responsive ? "thumb" : "full", responsive) }))
     .filter((entry): entry is { raw: Record<string, any>; view: MediaView } => entry.view !== null);
   const avatarSrcSet = responsive ? proxiedImageSet(x.avatarUrl, "avatar") : null;
@@ -211,6 +227,10 @@ export function toItemSummary(row: ItemRow): ItemSummary {
 export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
   const item = toItemSummary(row);
   const x = showsPost(row) ? xView(row, true) : null;
+  // A report's own media becomes the card's lead picture whenever the card shows no post media:
+  // a fed board's screenshot has nowhere else to go. One picture is enough for a card.
+  const own = x || !sourceMayPublishMedia(row.source_id) ? [] : ((row.media ?? []) as Array<Record<string, any>>);
+  const cover = own.map((raw) => mediaView(raw, "card")).find((view) => view !== null) ?? null;
   return {
     id: item.id, title: item.title, summary: item.summary ?? (x?.text || null), reason: item.reason,
     source: item.source, publishedAt: item.publishedAt, timelineAt: item.timelineAt,
@@ -220,6 +240,7 @@ export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
       ...(x.avatarSrcSet ? { avatarSrcSet: x.avatarSrcSet } : {}), media: x.media,
       quoted: x.quoted ? { authorName: x.quoted.authorName, handle: x.quoted.handle, text: x.quoted.text, translation: x.quoted.translation } : null,
     } : null,
+    cover,
   };
 }
 

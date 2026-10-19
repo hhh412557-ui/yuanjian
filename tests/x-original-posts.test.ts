@@ -63,11 +63,11 @@ test("empty and link-only posts preserve originals without calling either writer
     const detail = (await app.inject({ method: "GET", url: `/api/site/items/${id}` })).json();
     assert.equal(detail.summary, text!.trim() ? text : null);
     assert.equal(detail.hasTranslation, false);
-    assert.equal(detail.x.media.length, 1);
+    assert.equal(detail.x.media.length, 0, "unapproved sources keep text but do not expose media");
   }
 });
 
-test("rebuilding an image-only post replaces historical model replies across public outputs and preserves its image and address", async () => {
+test("rebuilding an image-only post replaces historical model replies across public outputs and preserves its address while suppressing unapproved media", async () => {
   const { id, url } = await post("historical-empty", "");
   await sql`INSERT INTO analyses (article_id,input_revision,origin,relevance,title_zh,summary_zh,score,selected)
     VALUES (${id},1,'model','pass','请补充正文','抱歉，没有推文文字内容可供翻译。',${SELECTING_SCORE},true)`;
@@ -81,7 +81,7 @@ test("rebuilding an image-only post replaces historical model replies across pub
   assert.equal(detail.summary, null);
   assert.equal(detail.body, null);
   assert.equal(detail.hasTranslation, false);
-  assert.equal(detail.x.media.length, 1);
+  assert.equal(detail.x.media.length, 0, "unapproved sources keep text but do not expose media");
   assert.equal(detail.links.original, url);
   const feed = (await app.inject({ method: "GET", url: "/api/site/pool" })).json();
   assert.ok(JSON.stringify(feed).includes(id), "image-only post stays in the website feed");
@@ -91,11 +91,10 @@ test("rebuilding an image-only post replaces historical model replies across pub
     assert.ok(res.body.includes(url), `${path}: original address survives`);
     assert.ok(!/请补充正文|错误译文|没有推文文字内容/.test(res.body), `${path}: no model reply survives`);
     if (path.endsWith("markdown")) {
-      assert.ok(res.body.includes("screenshot.png"), "the image survives export");
-      assert.match(res.body, /!\[\]\(https?:\/\//, "the downloaded image link works outside the website");
+      assert.ok(!res.body.includes("screenshot.png"), "unapproved media stays out of Markdown exports");
     }
     if (path === "/feed/full.xml") {
-      assert.ok(res.body.includes("content:encoded") && res.body.includes("screenshot.png"), "the licensed image survives full RSS");
+      assert.ok(!res.body.includes("screenshot.png"), "full-text permission does not bypass the media source policy");
     }
   }
 });

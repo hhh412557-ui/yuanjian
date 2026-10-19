@@ -95,6 +95,14 @@ function sendEntry(req: FastifyRequest, reply: FastifyReply, entry: Entry, opts:
   return reply.send(entry.body);
 }
 
+/**
+ * Where the site keeps the pictures it hosts itself: dataDir/media/<name> (media/uploads.ts). A name
+ * is the SHA-256 prefix of the bytes, so the same picture always lands at the same address.
+ */
+function hostedMediaPath(file: string): string {
+  return path.join(config.dataDir, "media", file);
+}
+
 /** A file's bytes with an ETag (304 when it matches), its type from the extension unless given; a missing one is a 404. Modules serve their own files with it. */
 export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: string, opts: { type?: string; cacheControl: string; publicApi?: boolean; fill?: boolean }) {
   let entry;
@@ -107,6 +115,15 @@ export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: s
 }
 
 export function registerStatic(app: FastifyInstance) {
+  // Pictures the site hosts itself (media/uploads.ts): a fed board's screenshots. Served straight from
+  // the data volume — the image proxy fetches over the network and refuses private addresses, so these
+  // never go through it. Names are content hashes, so a name's bytes never change.
+  app.get("/uploads/media/:file", async (req, reply) => {
+    const file = (req.params as { file: string }).file;
+    if (!/^[0-9a-f]{16}\.webp$/.test(file)) return reply.code(404).send();
+    return sendFile(req, reply, hostedMediaPath(file), { cacheControl: "public, max-age=31536000, immutable", type: TYPES[".webp"] });
+  });
+
   app.get("/sitemap.xml", async (req, reply) => {
     try {
       const { xml, expiresAt } = await loadSitemap();

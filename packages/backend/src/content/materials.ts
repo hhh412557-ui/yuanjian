@@ -218,12 +218,21 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
   if (existing!.source_id !== m.sourceId) {
     return unchanged;
   }
+  // A report may be rediscovered with a newly available site-hosted picture while its text is unchanged.
+  // Keep the deduplication result, but still attach the newly uploaded media to the existing article.
+  const refreshMedia = async () => {
+    if (m.media === undefined) return;
+    await db`UPDATE articles SET media = ${db.json(m.media as never)}, updated_at = now() WHERE id = ${existing!.id}`;
+  };
   const time = existing!.published_at ? null : await fillPublicationTime(db, existing!.id, m.publishedAt);
   // What the row will hold after this report: a listing without body keeps the stored (extracted) body.
   const bodyText = m.bodyText ?? existing!.body_text;
   const excerpt = m.excerpt ?? existing!.excerpt;
   const next = contentHash({ title, bodyText, excerpt });
-  if (!time && existing!.content_hash === next) return unchanged;
+  if (!time && existing!.content_hash === next) {
+    await refreshMedia();
+    return unchanged;
+  }
   if (!time && existing!.content_hash === null) {
     // Imported history carries no hash of this form (its collectors normalised differently): the
     // first report here records the baseline instead of a revision, so an import does not send
@@ -232,6 +241,7 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
     await db`UPDATE articles SET content_hash = ${next}, excerpt = coalesce(excerpt, ${m.excerpt ?? null}) WHERE id = ${existing!.id}`;
     await db`INSERT INTO article_revisions (article_id, revision, content_hash, title, body_text)
              VALUES (${existing!.id}, ${existing!.revision}, ${next}, ${title}, ${bodyText}) ON CONFLICT DO NOTHING`;
+    await refreshMedia();
     return unchanged;
   }
   // A version this article already had is no new material (listings that alternate between two
@@ -239,9 +249,15 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
   // already. Any earlier version counts, however long ago: a rotation with many variants would
   // otherwise start over, and a real edit reverted later is rare and loses nothing.
   const [seen] = await db`SELECT 1 FROM article_revisions WHERE article_id = ${existing!.id} AND content_hash = ${next} LIMIT 1`;
-  if (!time && seen) return unchanged;
+  if (!time && seen) {
+    await refreshMedia();
+    return unchanged;
+  }
   // Nor is the stored version with other characters lost in transit, or with them restored.
-  if (!time && sameBarringLoss(existing!.title, title) && sameBarringLoss(existing!.body_text, bodyText) && sameBarringLoss(existing!.excerpt, excerpt)) return unchanged;
+  if (!time && sameBarringLoss(existing!.title, title) && sameBarringLoss(existing!.body_text, bodyText) && sameBarringLoss(existing!.excerpt, excerpt)) {
+    await refreshMedia();
+    return unchanged;
+  }
 
   const media = m.media ? sql.json(m.media as never) : null;
   await reviseMaterial(db, existing!.id, {

@@ -5,6 +5,8 @@ import { SITE } from "@yuanjian/site";
 import { sql } from "../db.ts";
 import { cachedByKey, SHARED_ONLY } from "../lib/cache.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
+import { hostedMediaUrl, THREAT_INTEL_SOURCE_ID } from "../media/policy.ts";
+import { config } from "../config.ts";
 import { behindSources, currentSignals, heatSeries, sourceClocks, type HotRanking } from "../events/hot.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
 import { compositeCondition, evidenceCondition, listedCondition, storyReportCondition } from "./scope.ts";
@@ -227,7 +229,8 @@ async function queryHotCovers({ entries }: HotRanking) {
       SELECT m FROM jsonb_array_elements(coalesce(a.media, '[]'::jsonb)) m
       WHERE m->>'kind' = 'image' AND coalesce((m->>'width')::numeric, 800) >= 480 LIMIT 1
     ) img
-    WHERE p.story_id = ANY(${ids}::bigint[]) AND ${listedCondition(at)} AND p.body_mode <> 'summary'
+    WHERE p.source_id = ${THREAT_INTEL_SOURCE_ID}
+      AND p.story_id = ANY(${ids}::bigint[]) AND ${listedCondition(at)} AND p.body_mode <> 'summary'
     ORDER BY p.story_id, (p.article_id::text = ANY(${reps}::text[])) DESC, p.first_party DESC, p.selected DESC, coalesce(p.score, 0) DESC, p.article_id`;
   const covers = new Map(rows.map((c) => [Number(c.story_id), { url: c.m.url, width: typeof c.m.width === "number" ? c.m.width : null, height: typeof c.m.height === "number" ? c.m.height : null }]));
   return covers;
@@ -250,7 +253,7 @@ export async function loadHot(): Promise<HotResponse> {
     windowHours: 48,
     entries: ranking.entries.map((e) => {
       const picture = covers.get(e.storyId);
-      const coverUrl = picture ? proxiedImage(picture.url, "full") : null;
+      const coverUrl = picture ? (hostedMediaUrl(picture.url, config.siteUrl) ?? proxiedImage(picture.url, "full")) : null;
       const text = extras.text(e);
       // The card clips its text to a few lines; complete public words belong to the event page.
       const summary = text.summary ? Array.from(text.summary) : null;
@@ -268,7 +271,12 @@ export async function loadHot(): Promise<HotResponse> {
         spark: sparks.get(e.storyId) ?? [],
         summary: summary && summary.length > 480 ? summary.slice(0, 480).join('') + '…' : text.summary,
         latest: text.latest,
-        cover: picture && coverUrl ? { url: coverUrl, srcSet: proxiedImageSet(picture.url, "hero") ?? undefined, width: picture.width, height: picture.height } : null,
+        cover: picture && coverUrl ? {
+          url: coverUrl,
+          ...(hostedMediaUrl(picture.url, config.siteUrl) ? {} : { srcSet: proxiedImageSet(picture.url, "hero") ?? undefined }),
+          width: picture.width,
+          height: picture.height,
+        } : null,
       };
     }),
   };

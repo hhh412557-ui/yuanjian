@@ -5,6 +5,8 @@ import { REPORTS, SITE, withSubject } from "@yuanjian/site";
 import { sql } from "../db.ts";
 import { cached, type Cached } from "../lib/cache.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
+import { hostedMediaUrl, THREAT_INTEL_SOURCE_ID } from "../media/policy.ts";
+import { config } from "../config.ts";
 import { isoWeekRange, monthRange } from "@yuanjian/contracts/time";
 import { dailyUrl, itemUrl, periodUrl, siteUrl } from "./links.ts";
 import { publicSourceName } from "./rules.ts";
@@ -300,14 +302,15 @@ async function leadCover(itemId: string): Promise<{ url: string; srcSet?: string
       SELECT m FROM jsonb_array_elements(coalesce(a.media, '[]'::jsonb)) m
       WHERE m->>'kind' = 'image' AND coalesce((m->>'width')::numeric, 800) >= 480 LIMIT 1
     ) img
-    WHERE (p.article_id = ${itemId} OR p.story_id = (SELECT story_id FROM publications WHERE article_id = ${itemId}))
+    WHERE p.source_id = ${THREAT_INTEL_SOURCE_ID}
+      AND (p.article_id = ${itemId} OR p.story_id = (SELECT story_id FROM publications WHERE article_id = ${itemId}))
       AND ${listedCondition(new Date())} AND p.body_mode <> 'summary'
     ORDER BY (p.article_id = ${itemId}) DESC, p.first_party DESC, coalesce(p.score, 0) DESC, p.article_id
     LIMIT 1`;
   if (!row) return null;
-  const url = proxiedImage(row.m.url, "full");
+  const url = hostedMediaUrl(row.m.url, config.siteUrl) ?? proxiedImage(row.m.url, "full");
   if (!url) return null;
-  const srcSet = proxiedImageSet(row.m.url, "hero");
+  const srcSet = hostedMediaUrl(row.m.url, config.siteUrl) ? null : proxiedImageSet(row.m.url, "hero");
   return { url, ...(srcSet ? { srcSet } : {}), width: typeof row.m.width === "number" ? row.m.width : null, height: typeof row.m.height === "number" ? row.m.height : null };
 }
 

@@ -204,11 +204,7 @@ for (const kind of ["x_search", "rss"] as const) {
         if (kind === "x_search") {
           assert.equal(normal.x.quoted.text, f.quoted);
           assert.equal(normal.x.quoted.translation, f.quotedZh);
-          assert.equal(normal.x.media.length, 2);
-          assert.ok(normal.x.media[0].url.includes(f.media));
-          assert.ok(normal.x.media[0].srcSet.includes(f.media));
-          assert.ok(normal.x.media[1].poster.includes(f.media));
-          assert.equal(normal.x.media[1].kind, "video");
+          assert.equal(normal.x.media.length, 0, "full-text permission does not bypass the media source policy");
         }
         const md = (await get(`/items/${f.id}/markdown`, 200, /text\/markdown/)).body;
         for (const marker of kind === "x_search" ? [f.main, f.zh, f.quoted, f.quotedZh] : [f.main, f.zh]) assert.ok(md.includes(marker));

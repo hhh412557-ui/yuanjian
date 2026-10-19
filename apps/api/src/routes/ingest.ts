@@ -5,6 +5,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { credential } from "@yuanjian/backend/config";
 import { IngestError, ingestItems } from "@yuanjian/backend/ingest/items";
+import { decodeDataUrl, MAX_UPLOAD_BYTES, storeMedia } from "@yuanjian/backend/media/uploads";
 
 const PLACEHOLDER = /^(|changeme|change-me|placeholder|xxx+|todo|test|dev|your[-_]?token.*)$/i;
 
@@ -35,6 +36,24 @@ export function unauthorized(reply: FastifyReply) {
 }
 
 export function registerIngest(app: FastifyInstance) {
+  // Pictures a push carries: the client uploads the bytes and gets back the address to put in an item's
+  // media[]. Separate from /items so a large batch of screenshots can go up one at a time and retry.
+  app.post("/api/ingest/media", { bodyLimit: Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + 1024 }, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (!authorized(req)) return unauthorized(reply);
+    if (RATE_LIMIT > 0 && limited(`media:${req.ip}`, RATE_LIMIT)) return reply.code(429).header("Retry-After", "60").send({ ok: false, error: "rate limited" });
+    const body = (req.body ?? {}) as { data?: unknown; url?: unknown };
+    const bytes = typeof body.data === "string" ? decodeDataUrl(body.data) : null;
+    if (!bytes) return reply.code(400).send({ ok: false, error: "data (base64 data: URL) required" });
+    try {
+      const stored = await storeMedia(bytes);
+      return { ok: true, ...stored };
+    } catch (error) {
+      req.log.warn({ err: error }, "ingest media rejected");
+      return reply.code(422).send({ ok: false, error: error instanceof Error ? error.message : "unusable picture" });
+    }
+  });
+
   app.post("/api/ingest/items", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     if (!authorized(req)) return unauthorized(reply);

@@ -10,7 +10,7 @@ import { ITEM_COPY } from "@yuanjian/site";
 import { SameEventBadge, SelectedBadge } from "../../components/ui/Badge";
 import { ScoreLabel } from "../../components/ui/Score";
 import { beijingTime } from "@yuanjian/contracts/time";
-import { MediaThumbs, SourceLine, StarButton } from "./parts";
+import { CardCover, MediaThumbs, SourceLine, StarButton } from "./parts";
 import { GroupButton, GroupSources } from "./ReadingGroup";
 import { QuotedLine } from "../item/QuotedPost";
 import { rememberPreview } from "../item/preview";
@@ -82,6 +82,7 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
 
       {isX && item.x!.media.length > 0 && <MediaThumbs media={item.x!.media} className="mt-2.5" />}
       {isX && item.x!.quoted?.text && <QuotedLine quoted={item.x!.quoted} />}
+      {!isX && item.cover && <CardCover cover={item.cover} className="mt-2.5 lg:mt-3" />}
 
       {(tags.length > 0 || (showTags && item.category)) && (
         <div className="relative z-10 mt-2 hidden flex-wrap gap-x-2.5 gap-y-1 text-[12px] text-ink-4 lg:flex">

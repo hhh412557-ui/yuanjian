@@ -62,6 +62,11 @@ export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "sum
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;
   /**
+   * The card's own lead picture, for reports that carry media of their own (a fed board's item with
+   * its screenshot). X reports show their post's media under x instead; null leaves a text-only card.
+   */
+  cover: MediaView | null;
+  /**
    * A selected report whose fact is represented by another report (全部动态 and search): that report,
    * so the card can say "同一新闻，精选展示《…》" instead of claiming a seat of its own.
    */

@@ -20,6 +20,46 @@ export function SourceLine({ item, className = "" }: { item: Pick<FeedItemSummar
   return <span className={`min-w-0 truncate ${className}`}>{item.source.name}</span>;
 }
 
+/**
+ * The card's lead picture: one full-width 16:9 still under the text. Reports that carry their own media
+ * (a fed board's screenshot) use it; a text-only card renders nothing. Clicking zooms, as the small
+ * thumbnails do, without opening the item.
+ */
+export function CardCover({ cover, className = "" }: { cover: MediaView; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const src = cover.fullUrl ?? cover.url;
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`查看配图${cover.alt ? `：${cover.alt}` : ""}`}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}
+        className={`relative z-10 block w-full cursor-zoom-in overflow-hidden rounded-control border border-line-soft bg-bg-sunk ${className}`}
+      >
+        <img
+          src={src}
+          srcSet={cover.srcSet}
+          sizes="(min-width: 1024px) 660px, 100vw"
+          alt={cover.alt ?? ""}
+          loading="lazy"
+          decoding="async"
+          className="aspect-[16/9] w-full object-cover"
+        />
+        {cover.kind === "video" && (
+          <span className="absolute inset-0 grid place-items-center" aria-hidden="true">
+            <span className="grid size-11 place-items-center rounded-full bg-black/55 text-white">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="ml-px">
+                <path d="M7 4.5v15a1 1 0 001.5.87l13-7.5a1 1 0 000-1.74l-13-7.5A1 1 0 007 4.5z" />
+              </svg>
+            </span>
+          </span>
+        )}
+      </button>
+      <Lightbox images={[{ src, alt: cover.alt }]} index={open ? 0 : null} onIndex={() => {}} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
 /** Up to four media thumbnails, kept small in lists (the detail page shows them larger). Videos are stills. */
 export function MediaThumbs({ media, className = "" }: { media: MediaView[]; className?: string }) {
   const [index, setIndex] = useState<number | null>(null);

@@ -131,6 +131,9 @@ const ENGINE_API_PATHS: RegExp[] = [
   /^\/(favicon\.ico|icon\.png|icon-192\.png|apple-icon\.png|logo\.svg)$/,
   ...(SITE.rootIcons.length ? [new RegExp(`^\\/(${SITE.rootIcons.map(literal).join("|")})$`)] : []),
   /^\/(og|contact)\//,
+  // Pictures the site hosts itself (media/uploads.ts): the api serves them from the data volume, and
+  // the web process must forward the request rather than render a page for it.
+  /^\/uploads\//,
   ...(CONTACT_ALIASES.length ? [new RegExp(`^\\/(${CONTACT_ALIASES.map((a) => literal(a.file)).join("|")})$`)] : []),
   /^\/[0-9a-f]{32}\.txt$/,
   /^\/items\/[^/]+\/markdown$/,

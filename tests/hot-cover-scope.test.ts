@@ -12,7 +12,7 @@ import { loadHot } from '@yuanjian/backend/publication/stories';
 after(closeDb);
 
 test('hot covers follow current visibility and full-text rights within one ranking', async () => {
-  const source = 'cover-scope';
+  const source = 'ext-threat-intel';
   const at = new Date(Date.now() - 60_000);
   await sql`INSERT INTO sources (id,name,kind,tier,participation_mode,next_fetch_at)
     VALUES (${source},${source},'rss','T1','editorial','2100-01-01')`;

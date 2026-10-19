@@ -2,9 +2,10 @@
 // rule as every other entrance: old or future-dated items and explicit backfill never count as
 // today's news and are never pushed. Unknown sources are created isolated, awaiting an operator.
 import { sql } from "../db.ts";
-import { upsertMaterial } from "../content/materials.ts";
+import { upsertMaterial, type MediaItem } from "../content/materials.ts";
 import { queueProcessing } from "../jobs/content.ts";
 import { normalizeUrl } from "../lib/url.ts";
+import { sourceMayPublishMedia } from "../media/policy.ts";
 
 export const MAX_ITEMS = 50;
 
@@ -24,9 +25,29 @@ interface ItemIn {
   excerpt?: unknown;
   /** Stable identity for items without a URL; otherwise derived from url + title. */
   identityKey?: unknown;
+  /** The item's own pictures, already hosted by the site (/uploads/…) or reachable by URL. */
+  media?: unknown;
   publishedAt?: unknown;
   author?: unknown;
   raw?: { _yuanjian?: { backfill?: boolean; baseline?: boolean } } & Record<string, unknown>;
+}
+
+/** Pictures a pushed item carries: site-hosted or absolute addresses only, and never more than four. */
+function reportedMedia(value: unknown, sourceId: string): MediaItem[] | undefined {
+  if (!sourceMayPublishMedia(sourceId)) return undefined;
+  if (!Array.isArray(value)) return undefined;
+  const media = value
+    .filter((m): m is Record<string, unknown> => !!m && typeof m === "object")
+    .map((m) => ({
+      kind: (m.kind === "video" ? "video" : "image") as MediaItem["kind"],
+      url: typeof m.url === "string" ? m.url.trim() : "",
+      width: typeof m.width === "number" ? m.width : null,
+      height: typeof m.height === "number" ? m.height : null,
+      alt: typeof m.alt === "string" ? m.alt.slice(0, 300) : null,
+      poster: typeof m.poster === "string" ? m.poster.trim() : null,
+    }))
+    .filter((m) => m.url.startsWith("/uploads/") || /^https?:\/\//i.test(m.url));
+  return media.length ? media.slice(0, 4) : undefined;
 }
 
 export async function ingestItems(body: { sourceId?: unknown; sourceName?: unknown; items?: unknown }): Promise<{ ok: true; created: number }> {
@@ -60,6 +81,7 @@ export async function ingestItems(body: { sourceId?: unknown; sourceName?: unkno
       seen.add(url);
     }
     const published = typeof it.publishedAt === "string" ? new Date(it.publishedAt) : null;
+    const media = reportedMedia(it.media, sourceId);
     const flags = it.raw?._yuanjian ?? {};
     const explicitIdentity = typeof it.identityKey === "string" ? it.identityKey.trim() : "";
     const res = await upsertMaterial({
@@ -76,6 +98,7 @@ export async function ingestItems(body: { sourceId?: unknown; sourceName?: unkno
       bodyText: body || null,
       // Store the supplied text as the body: there is no page to fetch when the item has no address.
       bodyStatus: body ? "ok" : undefined,
+      ...(media ? { media } : {}),
       raw: it.raw ?? null,
       via: "ingest",
       backfill: flags.backfill ? "reported-backfill" : flags.baseline ? "reported-baseline" : null,
