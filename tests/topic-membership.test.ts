@@ -38,9 +38,9 @@ test("topic lists and pool counts share the exact membership predicate", async (
   }
   const topics = ["anthropic", "meta", "agent"].map(slug => findTopic(slug)!);
   const membership = new Map((await sql<{ id: string; topics: string[] }[]>`
-    SELECT p.article_id AS id, ${topicMembership(topics)} AS topics FROM publications p WHERE p.source_id = ${prefix}`)
+    SELECT p.article_id AS id, ${topicMembership(topics, now)} AS topics FROM publications p WHERE p.source_id = ${prefix}`)
     .map(row => [row.id, row.topics]));
-  for (const [i, row] of cases.entries()) assert.deepEqual(new Set(membership.get(`${prefix}-${i}`)), new Set(row.topics));
+  for (const [i, row] of cases.entries()) assert.deepEqual(new Set(membership.get(`${prefix}-${i}`)), new Set(row.selected === false || row.visibility || row.future ? [] : row.topics));
   for (const topic of topics) {
     const page = await loadTopicPage(topic.slug, 1, now);
     assert.ok(page);
