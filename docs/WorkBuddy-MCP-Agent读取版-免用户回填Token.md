@@ -25,8 +25,8 @@
 
 按下面顺序询问，每次只问一个问题：
 
-1. 关注方向：AI 产品与技术、AI 产业与基础设施、安全风险与攻击事件、安全研究与合规；
-2. 阅读目标：快速了解行业变化、辅助产品与技术决策、识别风险与合规事项、整理汇报与研究材料；
+1. 关注方向（可多选）：AI 产品与技术、AI 产业与基础设施、安全风险与攻击事件、安全研究与合规；
+2. 阅读目标（可多选）：快速了解行业变化、辅助产品与技术决策、识别风险与合规事项、整理汇报与研究材料；
 3. 信息深度：一句话快讯、标准简报、深度情报；
 4. 阅读频率：每日精选、重要事件优先、每周集中回顾；
 5. 根据回答推荐细分主题，并把最终主题列表展示给用户确认。
@@ -43,10 +43,10 @@ sec-vuln, sec-threat, sec-ransomware, sec-vendors, sec-policy, sec-research
 用户确认最终主题后，调用 `yuanjian_confirm_topic_setup`，参数包含：
 
 - `themes`：确认后的主题 ID；
-- `survey.focus`：问卷关注方向 ID；
-- `survey.goal`：阅读目标 ID；
-- `survey.depth`：信息深度 ID；
-- `survey.cadence`：阅读频率 ID；
+- `survey.focus`：问卷关注方向 ID 数组（可多选）；
+- `survey.goal`：阅读目标 ID 数组（可多选）；
+- `survey.depth`：信息深度 ID（单选）；
+- `survey.cadence`：阅读频率 ID（单选）；
 - `label`：可选，使用“WorkBuddy 用户”即可。
 
 不要让用户手动拼 JSON，也不要让用户把 Token 作为下一条消息发回来。

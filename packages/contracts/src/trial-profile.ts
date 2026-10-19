@@ -8,7 +8,8 @@ export type TrialSurveyCadenceId = "daily" | "important" | "weekly";
 
 export interface TrialSurveyAnswers {
   focus: TrialSurveyFocusId[];
-  goal: TrialSurveyGoalId | null;
+  /** 阅读目标（你主要想解决什么问题），可多选：同时关心「快速了解变化」和「识别风险」是常见组合。 */
+  goal: TrialSurveyGoalId[];
   depth: TrialSurveyDepthId;
   cadence: TrialSurveyCadenceId;
 }
@@ -41,7 +42,7 @@ export const TRIAL_SURVEY_CADENCES: Array<{ id: TrialSurveyCadenceId; name: stri
 
 export const EMPTY_TRIAL_SURVEY_ANSWERS: TrialSurveyAnswers = {
   focus: [],
-  goal: null,
+  goal: [],
   depth: "standard",
   cadence: "daily",
 };

@@ -5,7 +5,7 @@ import { IconArrowRight, IconRefresh, IconSparkles } from "../../components/icon
 import { buttonClass } from "../../components/ui/Controls";
 import { CopyButton } from "../agent/CodeBlock";
 import { finishOnboarding, getOnboardingProfile, resetOnboarding, saveOnboardingDemo, saveOnboardingProfile, useOnboardingState } from "../../lib/local-state";
-import { trialSurveySummary, TRIAL_THEMES, type TrialDemoItem, type TrialSurveyAnswers } from "./data";
+import { trialSurveySummary, TRIAL_THEMES, EMPTY_TRIAL_SURVEY_ANSWERS, type TrialDemoItem, type TrialSurveyAnswers } from "./data";
 import { useTrialDemo } from "./useTrialDemo";
 import { TrialQuestionnaire } from "./Questionnaire";
 
@@ -43,12 +43,14 @@ function Demo({ selected, answers, token, profileBound, onBack, onFinish }: { se
 export function QuestionnaireGate() {
   const state = useOnboardingState();
   const [selected, setSelected] = useState(state.topics);
-  const [answers, setAnswers] = useState<TrialSurveyAnswers>(() => getOnboardingProfile());
+  const [answers, setAnswers] = useState<TrialSurveyAnswers>(EMPTY_TRIAL_SURVEY_ANSWERS);
   const [token, setToken] = useState<string | null>(null);
   const [profileBound, setProfileBound] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const demo = state.phase === "demo";
+
+  useEffect(() => setAnswers(getOnboardingProfile()), []);
 
   useEffect(() => setSelected(state.topics), [state.phase, state.topics.join(",")]);
 
@@ -62,7 +64,7 @@ export function QuestionnaireGate() {
   }, [demo, profileBound]);
 
   const generate = async () => {
-    if (!selected.length || !answers.focus.length || !answers.goal || submitting) return;
+    if (!selected.length || !answers.focus.length || !answers.goal.length || submitting) return;
     setSubmitting(true);
     setError(null);
     try {

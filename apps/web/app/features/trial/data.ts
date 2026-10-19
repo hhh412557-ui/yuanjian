@@ -55,7 +55,7 @@ export function trialTopicsForFocus(focus: TrialSurveyFocusId[]): string[] {
 }
 
 export function trialSurveySummary(answers: TrialSurveyAnswers): string {
-  const goal = TRIAL_SURVEY_GOALS.find((item) => item.id === answers.goal)?.name ?? "自定义关注";
+  const goal = TRIAL_SURVEY_GOALS.filter((item) => answers.goal.includes(item.id)).map((item) => item.name).join("、") || "自定义关注";
   const depth = TRIAL_SURVEY_DEPTHS.find((item) => item.id === answers.depth)?.name ?? "标准简报";
   const cadence = TRIAL_SURVEY_CADENCES.find((item) => item.id === answers.cadence)?.name ?? "每日精选";
   return `${goal} · ${depth} · ${cadence}`;

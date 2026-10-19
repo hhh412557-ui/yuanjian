@@ -255,7 +255,7 @@ function registerOnboardingTools(server: McpServer) {
       annotations: ANNOTATIONS,
     },
     async () => ok(
-      `你还没有完成元见主题初始化。请像简短问卷一样逐项询问用户：关注方向（${TRIAL_SURVEY_FOCUS.map((item) => `${item.id}=${item.name}`).join("；")}）、阅读目标（${TRIAL_SURVEY_GOALS.map((item) => `${item.id}=${item.name}`).join("；")}）、信息深度（${TRIAL_SURVEY_DEPTHS.map((item) => `${item.id}=${item.name}`).join("；")}）、阅读频率（${TRIAL_SURVEY_CADENCES.map((item) => `${item.id}=${item.name}`).join("；")}），再展示匹配的细分主题供确认。可用主题 ID：${TRIAL_THEME_IDS.join(", ")}。用户确认后调用 ${O.confirm}。`,
+      `你还没有完成元见主题初始化。请像简短问卷一样逐项询问用户：关注方向（可多选，${TRIAL_SURVEY_FOCUS.map((item) => `${item.id}=${item.name}`).join("；")}）、阅读目标（可多选，${TRIAL_SURVEY_GOALS.map((item) => `${item.id}=${item.name}`).join("；")}）、信息深度（${TRIAL_SURVEY_DEPTHS.map((item) => `${item.id}=${item.name}`).join("；")}）、阅读频率（${TRIAL_SURVEY_CADENCES.map((item) => `${item.id}=${item.name}`).join("；")}），再展示匹配的细分主题供确认。可用主题 ID：${TRIAL_THEME_IDS.join(", ")}。用户确认后调用 ${O.confirm}。`,
       { schemaVersion: 1, step: "ask_questionnaire", focus: TRIAL_SURVEY_FOCUS, goals: TRIAL_SURVEY_GOALS, depths: TRIAL_SURVEY_DEPTHS, cadences: TRIAL_SURVEY_CADENCES, themes: TRIAL_THEME_IDS, nextTool: O.confirm },
     ),
   );
@@ -269,7 +269,7 @@ function registerOnboardingTools(server: McpServer) {
         label: z.string().max(60).optional(),
         survey: z.object({
           focus: z.array(z.enum(TRIAL_SURVEY_FOCUS.map((item) => item.id) as [string, ...string[]])).min(1),
-          goal: z.enum(TRIAL_SURVEY_GOALS.map((item) => item.id) as [string, ...string[]]),
+          goal: z.array(z.enum(TRIAL_SURVEY_GOALS.map((item) => item.id) as [string, ...string[]])).min(1),
           depth: z.enum(TRIAL_SURVEY_DEPTHS.map((item) => item.id) as [string, ...string[]]),
           cadence: z.enum(TRIAL_SURVEY_CADENCES.map((item) => item.id) as [string, ...string[]]),
         }),

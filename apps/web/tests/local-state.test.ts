@@ -90,3 +90,14 @@ test("failed bookmark writes and damaged existing data do not report a successfu
   window.localStorage.setItem = () => { throw new Error("quota"); };
   assert.equal(state.toggleStar(item), false);
 });
+
+test("reading goals restore legacy choices and persist multiple selections", async () => {
+  const { state, values } = await reader();
+  const key = "yuaneye-onboarding-profile-v1";
+  const survey = { focus: ["ai-practice"], goal: "overview", depth: "standard", cadence: "daily" };
+  values.set(key, JSON.stringify(survey));
+  assert.deepEqual(state.getOnboardingProfile().goal, ["overview"]);
+  state.saveOnboardingProfile({ focus: ["ai-practice"], goal: ["overview", "risk"], depth: "standard", cadence: "daily" });
+  assert.deepEqual(JSON.parse(values.get(key)!).goal, ["overview", "risk"]);
+  assert.deepEqual(state.getOnboardingProfile().goal, ["overview", "risk"]);
+});

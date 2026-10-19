@@ -72,7 +72,7 @@ export interface CallerProfile {
   categories: PublicApiCategoryKey[];
   cadence: TrialSurveyCadenceId | null;
   depth: TrialSurveyDepthId | null;
-  goal: TrialSurveyGoalId | null;
+  goal: TrialSurveyGoalId[];
 }
 
 function tokenHash(token: string): string {
@@ -116,10 +116,13 @@ export function normalizeSurvey(value: unknown): McpSurvey {
   const row = value as Record<string, unknown>;
   const focus = Array.isArray(row.focus) ? [...new Set(row.focus.filter((item): item is string => typeof item === "string"))] : [];
   if (!focus.length || focus.some((id) => !FOCUS_SET.has(id))) throw new McpProfileRejected(400, "invalid_request", "focus 需要包含至少一个有效关注方向。");
-  if (typeof row.goal !== "string" || !GOAL_SET.has(row.goal)) throw new McpProfileRejected(400, "invalid_request", "goal 不是有效的阅读目标。");
+  // 阅读目标可多选；旧记录里存的是单个字符串，这里一并接住。
+  const rawGoals = Array.isArray(row.goal) ? row.goal : typeof row.goal === "string" ? [row.goal] : [];
+  const goal = [...new Set(rawGoals.filter((item): item is string => typeof item === "string"))];
+  if (!goal.length || goal.some((id) => !GOAL_SET.has(id))) throw new McpProfileRejected(400, "invalid_request", "goal 需要包含至少一个有效的阅读目标。");
   if (typeof row.depth !== "string" || !DEPTH_SET.has(row.depth)) throw new McpProfileRejected(400, "invalid_request", "depth 不是有效的信息深度。");
   if (typeof row.cadence !== "string" || !CADENCE_SET.has(row.cadence)) throw new McpProfileRejected(400, "invalid_request", "cadence 不是有效的阅读频率。");
-  return { focus: focus as TrialSurveyAnswers["focus"], goal: row.goal as TrialSurveyAnswers["goal"], depth: row.depth as TrialSurveyAnswers["depth"], cadence: row.cadence as TrialSurveyAnswers["cadence"] };
+  return { focus: focus as TrialSurveyAnswers["focus"], goal: goal as TrialSurveyAnswers["goal"], depth: row.depth as TrialSurveyAnswers["depth"], cadence: row.cadence as TrialSurveyAnswers["cadence"] };
 }
 
 export function categoriesForThemes(themes: readonly string[]): PublicApiCategoryKey[] {
@@ -136,7 +139,7 @@ export function callerProfileFromToken(caller: McpTokenConfig): CallerProfile {
     categories: categoriesForThemes(caller.themes),
     cadence: null,
     depth: null,
-    goal: null,
+    goal: [],
   };
 }
 

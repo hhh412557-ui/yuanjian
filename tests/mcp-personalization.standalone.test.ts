@@ -10,7 +10,7 @@ const profile: CallerProfile = {
   categories: ["ai-products"],
   cadence: "daily",
   depth: "quick",
-  goal: "overview",
+  goal: ["overview"],
 };
 
 test("scope resolution gives explicit category and all-scope priority over the profile", () => {

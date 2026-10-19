@@ -255,16 +255,19 @@ export interface OnboardingState {
 
 const EMPTY_ONBOARDING: OnboardingState = { phase: "picker", topics: [], completed: false };
 const ONBOARDING_PROFILE_KEY = "yuaneye-onboarding-profile-v1";
-const EMPTY_TRIAL_PROFILE: TrialSurveyAnswers = { focus: [], goal: null, depth: "standard", cadence: "daily" };
+const EMPTY_TRIAL_PROFILE: TrialSurveyAnswers = { focus: [], goal: [], depth: "standard", cadence: "daily" };
 
 function normalizeTrialProfile(value: unknown): TrialSurveyAnswers {
   if (!value || typeof value !== "object") return EMPTY_TRIAL_PROFILE;
   const profile = value as Partial<TrialSurveyAnswers>;
   const focus = Array.isArray(profile.focus) ? profile.focus.filter((item): item is TrialSurveyAnswers["focus"][number] => item === "ai-practice" || item === "ai-market" || item === "security-risk" || item === "security-governance") : [];
-  const goal = profile.goal === "overview" || profile.goal === "decision" || profile.goal === "risk" || profile.goal === "briefing" ? profile.goal : null;
+  // 阅读目标已改为多选；旧存档里是单个字符串，这里兼容接住。
+  const storedGoal = profile.goal as unknown;
+  const rawGoals: unknown[] = Array.isArray(storedGoal) ? storedGoal : typeof storedGoal === "string" ? [storedGoal] : [];
+  const goal = rawGoals.filter((item): item is TrialSurveyAnswers["goal"][number] => item === "overview" || item === "decision" || item === "risk" || item === "briefing");
   const depth = profile.depth === "quick" || profile.depth === "standard" || profile.depth === "deep" ? profile.depth : "standard";
   const cadence = profile.cadence === "daily" || profile.cadence === "important" || profile.cadence === "weekly" ? profile.cadence : "daily";
-  return { focus: [...new Set(focus)], goal, depth, cadence };
+  return { focus: [...new Set(focus)], goal: [...new Set(goal)], depth, cadence };
 }
 
 export function getOnboardingProfile(): TrialSurveyAnswers {
