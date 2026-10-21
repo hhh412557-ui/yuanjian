@@ -315,14 +315,15 @@ export const WEB_CATEGORIES = {
 /**
  * 网页列表的排序权重（选填）：「全部信息动态」和「精选」先按北京日分天，同一天内再按这里的权重排，
  * 最后才按条目自身的时间。key 是行业包里的类别（industry/taxonomy.ts），值越大越靠前，负数越靠后，
- * 没写的类别是 0（排在正的之后、负的之前）。改完要重新构建（docker compose up -d --build）才生效。
+ * 没写的类别是 0（排在正的之后、负的之前）。观点类是精选评分标准中的一等内容，和主要 AI/安全类别同层展示。
+ * 改完要重新构建（docker compose up -d --build）才生效。
  * 公开接口（API、RSS、MCP）和日报不受影响，仍按纯时间。
  */
 export const LIST_RANK: { ahead: Record<string, number>; behind: Record<string, number> } = {
   /** 主要方向：AI 与网络安全。 */
   ahead: {
     "ai-models": 2, "ai-products": 2,
-    "security-advisory": 2, "vulnerability": 2, "threat-intel": 2, "research": 2, "practice": 2,
+    "security-advisory": 2, "vulnerability": 2, "threat-intel": 2, "research": 2, "practice": 2, "opinion": 2,
   },
   /** 让位：时政与综合新闻排在后面（否则最新一条就会顶掉首页第一屏）。 */
   behind: { "current-affairs": -1, "general-news": -1 },

@@ -35,18 +35,19 @@ async function add(suffix: string, category: string, ageHours: number, source = 
   return id(suffix);
 }
 
-test("AI and security rank ahead of current affairs inside the same Beijing day", async () => {
+test("AI, security and opinion rank ahead of current affairs inside the same Beijing day", async () => {
   await add("affairs", "current-affairs", 2);
   await add("general", "general-news", 1);
   await add("neutral", "industry", 3);
   await add("ai", "ai-models", 5);
   await add("vuln", "vulnerability", 4);
+  await add("opinion", "opinion", 6);
 
   const pool = await loadPool({ channel: "all", category: null, tag: null, now });
   assert.deepEqual(
     mine(pool.items.map((item) => item.id)),
-    ["vuln", "ai", "neutral", "general", "affairs"].map(id),
-    "the weighted day puts AI and security first, then neutral categories, then current affairs — each group newest first",
+    ["vuln", "ai", "opinion", "neutral", "general", "affairs"].map(id),
+    "the weighted day puts AI, security and opinion first, then neutral categories, then current affairs — each group newest first",
   );
 });
 
