@@ -1,0 +1,10 @@
+{
+  "name": "@yuanjian/customer-access",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./web": "./web.ts",
+    "./*": "./*.ts"
+  },
+  "dependencies": { "@yuanjian/backend": "*", "@yuanjian/contracts": "*", "@yuanjian/site": "*" }
+}

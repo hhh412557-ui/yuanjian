@@ -101,7 +101,7 @@ try {
     if (full) {
       for (const name of [T.daily, T.weekly, T.monthly]) await call(name, {});
       const hot = await call(T.hot, { limit: 1 });
-      const storyId = ((hot.structuredContent as { items?: Array<{ links?: { story?: string } }> }).items?.[0]?.links?.story ?? "").split("/").pop();
+      const storyId = (hot.structuredContent as { items?: Array<{ publicId?: string }> }).items?.[0]?.publicId;
       if (!storyId) throw new Error("--full needs a populated public story");
       await call(T.story, { public_id: storyId, report_limit: 3 });
     }

@@ -278,7 +278,7 @@ export function saveOnboardingProfile(profile: TrialSurveyAnswers) {
   writeRaw(ONBOARDING_PROFILE_KEY, JSON.stringify(normalizeTrialProfile(profile)));
 }
 
-function getOnboardingState(): OnboardingState {
+export function getOnboardingState(): OnboardingState {
   return cached(KEYS.onboarding, () => {
     const parsed = readJson(KEYS.onboarding);
     if (!parsed || typeof parsed !== "object") return EMPTY_ONBOARDING;

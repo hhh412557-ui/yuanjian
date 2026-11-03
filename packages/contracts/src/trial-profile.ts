@@ -15,11 +15,11 @@ export interface TrialSurveyAnswers {
 }
 
 export const TRIAL_SURVEY_FOCUS: Array<{ id: TrialSurveyFocusId; name: string; description: string; themes: string[] }> = [
-  { id: "ai-practice", name: "AI 产品与技术", description: "模型、智能体、应用和开发者生态", themes: ["ai-models", "ai-agents", "ai-products", "ai-open"] },
-  { id: "ai-market", name: "AI 产业与基础设施", description: "算力、芯片、投融资和政策变化", themes: ["ai-infra", "ai-industry"] },
-  { id: "security-risk", name: "安全风险与攻击事件", description: "漏洞、威胁、勒索和数据泄露", themes: ["sec-vuln", "sec-threat", "sec-ransomware"] },
-  { id: "security-governance", name: "安全研究与合规", description: "厂商研究、监管、报告和工具", themes: ["sec-vendors", "sec-policy", "sec-research"] },
-  { id: "petrochemical-fiber", name: "石油化工化纤", description: "原材料价格、产业政策、安全生产与行业动态", themes: ["petrochemical-fiber"] },
+  { id: "ai-practice", name: "AI 产品与技术", description: "模型能力与版本、智能体及工具调用、AI 软件和产品更新、落地案例、开源模型与开发框架等产品技术变化。", themes: ["ai-models", "ai-agents", "ai-products", "ai-open"] },
+  { id: "ai-market", name: "AI 产业与基础设施", description: "GPU 与芯片、算力供给、云服务和数据中心、推理成本、企业投资与产业合作、并购融资及 AI 相关政策。", themes: ["ai-infra", "ai-industry"] },
+  { id: "security-risk", name: "安全风险与攻击事件", description: "漏洞与补丁、在野利用和影响范围、攻击组织/恶意软件/钓鱼/供应链事件、勒索与公开数据泄露及应急处置。", themes: ["sec-vuln", "sec-threat", "sec-ransomware"] },
+  { id: "security-governance", name: "安全研究与合规", description: "安全厂商和产品能力、研究报告与工具、监管通报、法规标准、网络与数据安全合规及处置要求。", themes: ["sec-vendors", "sec-policy", "sec-research"] },
+  { id: "petrochemical-fiber", name: "石油化工化纤", description: "原油及化纤原料的价格和供需、产能与企业经营、产业政策、环保合规、生产安全事故和行业技术动态。", themes: ["petrochemical-fiber"] },
 ];
 
 export const TRIAL_SURVEY_GOALS: Array<{ id: TrialSurveyGoalId; name: string; description: string }> = [
@@ -79,19 +79,19 @@ const PETROCHEMICAL_SOURCE_IDS = [
   "rss-bbc-chinese", "rss-guardian-world", "rss-npr-news",
 ];
 export const TRIAL_THEME_COPY: readonly TrialThemeCopy[] = [
-  { id: "ai-models", group: "ai", name: "大模型动态", description: "模型发布、版本变化、能力评测与安全边界。", tag: null },
-  { id: "ai-agents", group: "ai", name: "AI Agent / 智能体", description: "智能体、工具调用、工作流和任务执行。", tag: "Agent" },
-  { id: "ai-products", group: "ai", name: "AI 应用与产品", description: "AI 产品、功能更新和行业落地案例。", tag: null },
-  { id: "ai-infra", group: "ai", name: "算力、芯片与基础设施", description: "GPU、芯片、云服务、推理和数据中心。", tag: null },
-  { id: "ai-open", group: "ai", name: "开源模型与开发者生态", description: "开源模型、数据集、框架、SDK 和社区项目。", tag: "开源生态" },
-  { id: "ai-industry", group: "ai", name: "AI 产业、投融资与政策", description: "融资、合作、并购、产业趋势和政策治理。", tag: null },
-  { id: "sec-vuln", group: "security", name: "漏洞与补丁", description: "CVE、漏洞公告、补丁、影响范围和利用风险。", tag: null },
-  { id: "sec-threat", group: "security", name: "威胁情报与攻击事件", description: "攻击组织、恶意软件、钓鱼和供应链事件。", tag: null },
-  { id: "sec-ransomware", group: "security", name: "勒索软件与数据泄露", description: "公开事件、监管通报和厂商月报，不读取泄露数据本身。", tag: "数据泄露" },
-  { id: "sec-vendors", group: "security", name: "安全厂商、产品与技术动态", description: "安全厂商产品、检测能力和研究成果。", tag: null },
-  { id: "sec-policy", group: "security", name: "政策法规与合规", description: "监管通报、政策法规、行业标准和合规要求。", tag: null },
-  { id: "sec-research", group: "security", name: "安全研究、报告与工具", description: "安全研究、白皮书、开源工具和可复现分析。", tag: null },
-  { id: "petrochemical-fiber", group: "industry", name: "石油化工化纤动态", description: "行业与市场动态、产业政策、环保合规与安全生产信息。", tag: "石化化纤", sourceIds: PETROCHEMICAL_SOURCE_IDS, relevance: "petrochemical" },
+  { id: "ai-models", group: "ai", name: "大模型动态", description: "关注模型厂商的新模型和版本迭代、上下文与多模态能力、公开评测表现、调用价格及已披露的安全边界。", tag: null },
+  { id: "ai-agents", group: "ai", name: "AI Agent / 智能体", description: "关注智能体架构、工具与 MCP 调用、规划和记忆、自动化工作流、运行可靠性及实际任务落地。", tag: "Agent" },
+  { id: "ai-products", group: "ai", name: "AI 应用与产品", description: "关注面向个人或企业的 AI 应用、新功能和版本更新、产品策略、用户场景及可验证的行业落地案例。", tag: null },
+  { id: "ai-infra", group: "ai", name: "算力、芯片与基础设施", description: "关注 GPU 与 AI 芯片、算力供需、云服务、数据中心、模型训练/推理基础设施和成本变化。", tag: null },
+  { id: "ai-open", group: "ai", name: "开源模型与开发者生态", description: "关注开源模型和权重、数据集、开发框架、SDK、工具链、社区项目及许可证变化。", tag: "开源生态" },
+  { id: "ai-industry", group: "ai", name: "AI 产业、投融资与政策", description: "关注企业融资、投资、合作与并购，产业链变化、商业化进展，以及影响 AI 发展的产业政策和治理规则。", tag: null },
+  { id: "sec-vuln", group: "security", name: "漏洞与补丁", description: "关注 CVE 和厂商漏洞公告、受影响产品与版本、补丁/缓解措施、公开利用情况和风险优先级。", tag: null },
+  { id: "sec-threat", group: "security", name: "威胁情报与攻击事件", description: "关注攻击组织及其活动、恶意软件、钓鱼、供应链攻击、受影响行业和经核实的处置建议。", tag: null },
+  { id: "sec-ransomware", group: "security", name: "勒索软件与数据泄露", description: "关注勒索事件、公开披露的受影响机构和监管通报，以及可信厂商的趋势报告；不读取或传播泄露数据本身。", tag: "数据泄露" },
+  { id: "sec-vendors", group: "security", name: "安全厂商、产品与技术动态", description: "关注安全厂商的产品发布、检测与防护能力更新、技术路线、客户案例和厂商公开研究。", tag: null },
+  { id: "sec-policy", group: "security", name: "政策法规与合规", description: "关注网络与数据安全相关法律法规、监管要求、行政通报、行业标准、实施时间和企业合规影响。", tag: null },
+  { id: "sec-research", group: "security", name: "安全研究、报告与工具", description: "关注漏洞机理和攻防研究、白皮书与趋势报告、开源安全工具、检测规则及可复现的技术分析。", tag: null },
+  { id: "petrochemical-fiber", group: "industry", name: "石油化工化纤动态", description: "关注原料和产品价格、供需与产能、重点企业经营、产业政策、环保合规、安全生产及化纤产业链变化。", tag: "石化化纤", sourceIds: PETROCHEMICAL_SOURCE_IDS, relevance: "petrochemical" },
 ];
 
 /** 试读主题：卡片文案 + 从元见库里取哪一类内容。 */

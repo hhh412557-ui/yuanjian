@@ -20,7 +20,7 @@ const initialize = (id: number) => ({ jsonrpc: "2.0", id, method: "initialize", 
 
 function resultBody(body: string) {
   const data = body.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
-  return JSON.parse(data ?? body) as { result?: { instructions?: string; tools?: Array<{ name: string }> } };
+  return JSON.parse(data ?? body) as { result?: { instructions?: string; tools?: Array<{ name: string }>; content?: Array<{ text?: string }>; structuredContent?: Record<string, unknown> } };
 }
 
 async function post(payload: Record<string, unknown>, authorization?: string) {
@@ -34,11 +34,32 @@ test("MCP bootstraps topics without a token, then binds an authenticated caller 
   const noToken = await post(initialize(1));
   assert.equal(noToken.statusCode, 200, noToken.body);
   const bootstrap = resultBody(noToken.body);
-  assert.match(bootstrap.result?.instructions ?? "", /主题初始化/);
+  assert.match(bootstrap.result?.instructions ?? "", /首次使用问卷/);
+  assert.match(bootstrap.result?.instructions ?? "", /匿名体验和激活码授权两种选择/);
+  assert.match(bootstrap.result?.instructions ?? "", /无需激活码或客户身份/);
+  assert.match(bootstrap.result?.instructions ?? "", /漏洞与补丁/);
+  assert.match(bootstrap.result?.instructions ?? "", /yuanjian_redeem_customer_token/);
 
   const onboardingTools = await post({ jsonrpc: "2.0", id: 15, method: "tools/list", params: {} });
   assert.equal(onboardingTools.statusCode, 200, onboardingTools.body);
   assert.deepEqual((resultBody(onboardingTools.body).result?.tools ?? []).map((tool) => tool.name).sort(), Object.values(MCP_ONBOARDING_TOOL_NAMES).sort());
+
+  const questionnaire = await post({ jsonrpc: "2.0", id: 16, method: "tools/call", params: { name: MCP_ONBOARDING_TOOL_NAMES.start, arguments: {} } });
+  assert.equal(questionnaire.statusCode, 200, questionnaire.body);
+  const questionnaireResult = resultBody(questionnaire.body).result;
+  const questionnaireText = questionnaireResult?.content?.map((item) => item.text ?? "").join("\n") ?? "";
+  assert.match(questionnaireText, /第 1 问请选择接入方式/);
+  assert.match(questionnaireText, /不要自动降级为匿名/);
+  assert.match(questionnaireText, /相关主题/);
+  assert.match(questionnaireText, /阅读目标/);
+  assert.match(questionnaireText, /信息深度/);
+  assert.match(questionnaireText, /阅读频率/);
+  assert.match(questionnaireText, /安全研究、报告与工具.*可复现的技术分析/);
+  const survey = questionnaireResult?.structuredContent?.survey as { focus: unknown[]; goals: unknown[]; depths: unknown[]; cadences: unknown[]; themes: unknown[] };
+  assert.ok(survey.focus.length && survey.goals.length && survey.depths.length && survey.cadences.length && survey.themes.length);
+  assert.equal(questionnaireResult?.structuredContent?.customerTokenTool, MCP_ONBOARDING_TOOL_NAMES.redeem);
+  assert.equal(questionnaireResult?.structuredContent?.anonymousTokenTool, MCP_ONBOARDING_TOOL_NAMES.confirm);
+  assert.equal((questionnaireResult?.structuredContent?.customerInfo as { required: boolean }).required, false);
 
   const wrongToken = await post(initialize(2), "Bearer wrong-token");
   assert.equal(wrongToken.statusCode, 401);

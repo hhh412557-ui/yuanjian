@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "sideEffects": false,
+  "dependencies": { "@yuanjian/customer-access": "*" },
   "exports": {
     ".": "./site.ts",
     "./models": "./models.ts",

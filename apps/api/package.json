@@ -12,6 +12,7 @@
   "dependencies": {
     "@yuanjian/backend": "*",
     "@yuanjian/contracts": "*",
+    "@yuanjian/customer-access": "*",
     "@yuanjian/industry": "*",
     "@yuanjian/site": "*",
     "@modelcontextprotocol/server": "2.1.0",

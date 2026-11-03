@@ -7,8 +7,15 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-client ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
-FROM base AS build
+FROM base AS check
 ARG NPM_REGISTRY=
+# Build identity. This context has no .git (see .dockerignore), so the commit cannot be discovered inside
+# the image: scripts/release.sh passes these, and they are stamped into /app/BUILD_INFO.json below.
+ARG GIT_COMMIT=unknown
+ARG GIT_BRANCH=unknown
+ARG BUILD_TIME=unknown
+ARG APP_VERSION=0.0.0
+ARG BUILD_DIRTY=0
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
@@ -17,9 +24,19 @@ COPY packages/backend/package.json packages/backend/
 COPY packages/contracts/package.json packages/contracts/
 COPY industry/package.json industry/
 COPY site/package.json site/
+COPY modules/customer-access/package.json modules/customer-access/
 RUN npm ci --no-audit --no-fund ${NPM_REGISTRY:+--registry=$NPM_REGISTRY}
 COPY . .
+FROM check AS build
+ARG GIT_COMMIT=unknown
+ARG GIT_BRANCH=unknown
+ARG BUILD_TIME=unknown
+ARG APP_VERSION=0.0.0
+ARG BUILD_DIRTY=0
 RUN npm run build -w @yuanjian/web && npm prune --omit=dev --no-audit --no-fund
+# The image's own identity, read by packages/backend/src/operations/release.ts and reported by /api/health.
+RUN APP_VERSION="${APP_VERSION}" GIT_COMMIT="${GIT_COMMIT}" GIT_BRANCH="${GIT_BRANCH}" BUILD_TIME="${BUILD_TIME}" BUILD_DIRTY="${BUILD_DIRTY}" \
+    node -e 'const fs=require("node:fs");const e=process.env;fs.writeFileSync("/app/BUILD_INFO.json",JSON.stringify({version:e.APP_VERSION,commit:e.GIT_COMMIT,branch:e.GIT_BRANCH,builtAt:e.BUILD_TIME,dirty:e.BUILD_DIRTY==="1"},null,2)+"\n")'
 
 FROM base
 ENV NODE_ENV=production

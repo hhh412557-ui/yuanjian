@@ -175,3 +175,91 @@ export async function renderOg(card: OgCard): Promise<{ png: Buffer; etag: strin
   const etag = ogEtag(card);
   return { png: await renderPng(etag, { width: WIDTH, height: HEIGHT }, () => tree(card)), etag };
 }
+
+const MCP_CARD_TEMPLATE_VERSION = "mcp-card-2026-10-30.4";
+const MCP_CARD_WIDTH = 1200;
+const MCP_CARD_HEIGHT = 280;
+
+/** Static counterpart of the about page's source river: many strands, a selection gate, one brief. */
+function mcpFlowBackground(): string {
+  const lanes = [52, 87, 122, 157, 192, 227];
+  const strands = lanes.flatMap((lane, group) => Array.from({ length: 9 }, (_, i) => {
+    const offset = (i - 4) * 1.5;
+    const start = 18 + (group * 9 + i) * 4.6;
+    const bend = Math.sin((group * 9 + i) * 1.7) * 14;
+    return `<path d="M -20 ${start} C 90 ${start + bend}, 132 ${start - bend}, 240 ${start} S 510 ${lane + offset}, 680 ${lane + offset} H 860"/>`;
+  })).join("");
+  const selected = [0, 2, 5].flatMap(group => Array.from({ length: 9 }, (_, i) => {
+    const offset = (i - 4) * 1.5;
+    return `<path d="M 860 ${lanes[group]! + offset} C 932 ${lanes[group]! + offset}, 982 ${128 + offset * 0.18}, 1042 ${128 + offset * 0.18} H 1108"/>`;
+  })).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="280" viewBox="0 0 1200 280">
+    <defs>
+      <clipPath id="corners"><rect width="1200" height="280" rx="24"/></clipPath>
+      <linearGradient id="strands"><stop stop-color="#638a99" stop-opacity="0.05"/><stop offset="0.13" stop-color="#638a99" stop-opacity="0.32"/><stop offset="0.52" stop-color="#6e88a2" stop-opacity="0.10"/><stop offset="1" stop-color="#607e93" stop-opacity="0.26"/></linearGradient>
+      <linearGradient id="kept"><stop stop-color="#62a9bc" stop-opacity="0.32"/><stop offset="0.7" stop-color="#29949d" stop-opacity="0.62"/><stop offset="1" stop-color="#29949d" stop-opacity="0.8"/></linearGradient>
+      <linearGradient id="veil"><stop stop-color="white" stop-opacity="0"/><stop offset="0.22" stop-color="white" stop-opacity="0.08"/><stop offset="0.31" stop-color="white" stop-opacity="0.65"/><stop offset="0.70" stop-color="white" stop-opacity="0.65"/><stop offset="0.85" stop-color="white" stop-opacity="0"/></linearGradient>
+      <filter id="mist" x="-10%" y="-100%" width="120%" height="300%"><feGaussianBlur stdDeviation="14"/></filter>
+    </defs>
+    <g clip-path="url(#corners)">
+      <path d="M -50 240 C 230 255, 500 200, 720 110 S 1050 52, 1250 94" fill="none" stroke="#b0e2e6" stroke-width="48" opacity="0.24" filter="url(#mist)"/>
+      <path d="M -30 65 C 240 20, 540 55, 750 165 S 1050 230, 1250 150" fill="none" stroke="#d1ccef" stroke-width="38" opacity="0.20" filter="url(#mist)"/>
+      <g fill="none" stroke="url(#strands)" stroke-width="0.9">${strands}</g>
+      <g fill="none" stroke="#72949f" stroke-width="1" opacity="0.25"><path d="M860 20V41 M860 64V111 M860 134V216 M860 239V260"/><path d="M856 41h8 M856 64h8 M856 111h8 M856 134h8 M856 216h8 M856 239h8"/></g>
+      <g fill="none" stroke="url(#kept)" stroke-width="1">${selected}</g>
+      <rect x="1108" y="102" width="36" height="52" rx="7" fill="white" fill-opacity="0.62" stroke="#488c97" stroke-opacity="0.40"/>
+      <path d="M1117 114h9 M1117 124h18" stroke="#227e8a" stroke-opacity="0.65" stroke-width="2.2"/>
+      <path d="M1117 133h7 m4 0h7 M1117 140h7 m4 0h7 M1117 147h7 m4 0h7" stroke="#6c949d" stroke-opacity="0.40"/>
+      <rect width="1200" height="280" fill="url(#veil)"/>
+    </g>
+  </svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
+/** Compact horizontal card for MCP clients; the normal OG share card remains 1200x630. */
+async function mcpTree(card: OgCard): Promise<Node> {
+  const accent = { teal: "#007f82", hot: "#bb4942", amber: "#966722" }[card.accent ?? "teal"];
+  const title = clamp(card.title, 44);
+  const subtitle = card.subtitle ? clamp(card.subtitle, 48) : null;
+  return h("div", {
+    width: MCP_CARD_WIDTH,
+    height: MCP_CARD_HEIGHT,
+    display: "flex",
+    alignItems: "stretch",
+    padding: "26px 38px",
+    gap: 28,
+    borderRadius: 24,
+    overflow: "hidden",
+    border: "1px solid #d8e6ed",
+    backgroundColor: "#f2f7fb",
+    backgroundImage: "linear-gradient(118deg, #e7f8f6 0%, #f7f9fe 43%, #f1edfb 72%, #e5f4f7 100%)",
+    fontFamily: "Noto Sans SC",
+    color: "#172128",
+  }, [
+    h("img", { position: "absolute", top: 0, left: 0, width: MCP_CARD_WIDTH, height: MCP_CARD_HEIGHT }, undefined, { src: mcpFlowBackground(), width: MCP_CARD_WIDTH, height: MCP_CARD_HEIGHT }),
+    h("div", { position: "relative", width: 164, display: "flex", flexDirection: "column", justifyContent: "space-between", paddingRight: 24, borderRight: "1px solid rgba(181,204,212,0.45)" }, [
+      nameMark(30, "#172128", accent),
+      h("div", { display: "flex", alignItems: "center", color: accent, fontSize: 17, fontWeight: 700 }, [
+        h("div", { width: 8, height: 8, borderRadius: 999, backgroundColor: accent, marginRight: 9 }),
+        clamp(card.kicker, 12),
+      ]),
+    ]),
+    h("div", { position: "relative", display: "flex", flexDirection: "column", justifyContent: "center", flex: 1 }, [
+      h("div", { display: "flex", fontSize: 34, fontWeight: 700, lineHeight: 1.18, color: "#172128" }, title),
+      subtitle ? h("div", { display: "flex", marginTop: 8, fontSize: 18, lineHeight: 1.3, color: "#52636d" }, subtitle) : null,
+      card.meta ? h("div", { display: "flex", marginTop: 10, paddingTop: 8, borderTop: "1px solid #e0e6e9", fontSize: 14, color: "#697983" }, clamp(card.meta, 48)) : null,
+    ].filter(Boolean)),
+    h("div", { position: "relative", width: 143, display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "flex-end", fontSize: 14, color: "#647982" }, [
+      "MCP · 公开情报",
+      h("div", { display: "flex", marginTop: 8, color: accent, fontWeight: 700 }, "元见情报"),
+    ]),
+  ]);
+}
+export function mcpOgEtag(card: OgCard): string {
+  return createHash("sha256").update(MCP_CARD_TEMPLATE_VERSION).update(JSON.stringify(card)).digest("hex").slice(0, 24);
+}
+
+export async function renderMcpOg(card: OgCard): Promise<{ png: Buffer; etag: string }> {
+  const etag = mcpOgEtag(card);
+  return { png: await renderPng(`mcp-${etag}`, { width: MCP_CARD_WIDTH, height: MCP_CARD_HEIGHT }, () => mcpTree(card)), etag };
+}

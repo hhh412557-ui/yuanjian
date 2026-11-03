@@ -4,7 +4,7 @@ import { Wordmark } from "@yuanjian/site/brand/Logo.tsx";
 import { IconArrowRight, IconRefresh, IconSparkles } from "../../components/icons";
 import { buttonClass } from "../../components/ui/Controls";
 import { CopyButton } from "../agent/CodeBlock";
-import { finishOnboarding, getOnboardingProfile, resetOnboarding, saveOnboardingDemo, saveOnboardingProfile, useOnboardingState } from "../../lib/local-state";
+import { finishOnboarding, getOnboardingProfile, getOnboardingState, resetOnboarding, saveOnboardingDemo, saveOnboardingProfile, useOnboardingState } from "../../lib/local-state";
 import { trialSurveySummary, TRIAL_THEMES, EMPTY_TRIAL_SURVEY_ANSWERS, type TrialDemoItem, type TrialSurveyAnswers } from "./data";
 import { useTrialDemo } from "./useTrialDemo";
 import { TrialQuestionnaire } from "./Questionnaire";
@@ -47,11 +47,32 @@ export function QuestionnaireGate() {
   const [answers, setAnswers] = useState<TrialSurveyAnswers>(EMPTY_TRIAL_SURVEY_ANSWERS);
   const [token, setToken] = useState<string | null>(null);
   const [profileBound, setProfileBound] = useState(false);
+  const [accessMode, setAccessMode] = useState<"anonymous" | "activation">("anonymous");
+  const [activationCode, setActivationCode] = useState("");
+  const [anonymousAllowed, setAnonymousAllowed] = useState<boolean | null>(null);
+  const [policyAttempt, setPolicyAttempt] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const demo = state.phase === "demo";
 
   useEffect(() => setAnswers(getOnboardingProfile()), []);
+
+  useEffect(() => {
+    // SSR initially renders the picker even for returning readers. Avoid a policy request until
+    // browser state confirms this questionnaire is needed; invalid profiles reset that state.
+    if (getOnboardingState().completed) return;
+    const controller = new AbortController();
+    fetch("/api/site/mcp-access", { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error("接入方式读取失败，请重试。");
+      const policy = await response.json() as { anonymous: boolean; hasProfile: boolean };
+      if (typeof policy.anonymous !== "boolean") throw new Error("接入方式读取失败，请重试。");
+      setAnonymousAllowed(policy.anonymous);
+      setProfileBound(policy.hasProfile);
+      if (!policy.anonymous && !policy.hasProfile) setAccessMode("activation");
+      setError(null);
+    }).catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "接入方式读取失败，请重试。"); });
+    return () => controller.abort();
+  }, [policyAttempt, state.completed]);
 
   useEffect(() => setSelected(state.topics), [state.phase, state.topics.join(",")]);
 
@@ -66,18 +87,22 @@ export function QuestionnaireGate() {
 
   const generate = async () => {
     if (!selected.length || !answers.focus.length || !answers.goal.length || submitting) return;
+    if (anonymousAllowed === null || (accessMode === "anonymous" && !anonymousAllowed && !profileBound)) { setError("请先读取接入方式或使用有效激活码。"); return; }
+    if (accessMode === "activation" && activationCode.trim().length < 12) { setError(anonymousAllowed ? "请填写激活码，或选择匿名体验继续。" : "请填写有效激活码。"); return; }
     setSubmitting(true);
     setError(null);
     try {
       const response = await fetch("/api/site/mcp-profile", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ themes: selected, survey: answers }),
+        body: JSON.stringify({ themes: selected, survey: answers, ...(accessMode === "activation" ? { activation_code: activationCode.trim() } : {}) }),
       });
       const result = await response.json() as { token?: string; detail?: string; issued?: boolean };
       if (!response.ok) throw new Error(result.detail ?? "主题画像绑定失败，请稍后重试。");
       setToken(typeof result.token === "string" ? result.token : null);
       setProfileBound(true);
+      setActivationCode("");
+      setAccessMode("anonymous");
       saveOnboardingProfile(answers);
       saveOnboardingDemo(selected);
     } catch (cause) {
@@ -95,5 +120,9 @@ export function QuestionnaireGate() {
     finishOnboarding(selected);
   };
 
-  return <div className="fixed inset-0 z-[80] overflow-y-auto bg-bg"><div className="min-h-dvh"><header className="border-b border-line bg-surface/90"><div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-4 px-5 py-4 lg:px-8"><Wordmark size={25} /><div className="flex items-center gap-2 text-[12px] text-ink-4"><IconSparkles size={14} className="text-accent" />个性化信息流</div></div></header><main className="mx-auto max-w-[1180px] px-5 py-9 sm:py-12 lg:px-8 lg:py-16">{demo ? <Demo selected={selected} answers={answers} token={token} profileBound={profileBound} onBack={back} onFinish={finish} /> : <><TrialQuestionnaire key="trial-questionnaire" selected={selected} answers={answers} onTopicsChange={setSelected} onAnswersChange={setAnswers} onGenerate={generate} isSubmitting={submitting} />{error && <p role="alert" className="mx-auto mt-5 max-w-[820px] border-l-2 border-red bg-red-soft px-3 py-2.5 text-[13px] leading-[1.7] text-red-ink">{error}</p>}</>}</main></div></div>;
+  return <div className="fixed inset-0 z-[80] overflow-y-auto bg-bg"><div className="min-h-dvh"><header className="border-b border-line bg-surface/90"><div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-4 px-5 py-4 lg:px-8"><Wordmark size={25} /><div className="flex items-center gap-2 text-[12px] text-ink-4"><IconSparkles size={14} className="text-accent" />个性化信息流</div></div></header><main className="mx-auto max-w-[1180px] px-5 py-9 sm:py-12 lg:px-8 lg:py-16">{demo ? <Demo selected={selected} answers={answers} token={token} profileBound={profileBound} onBack={back} onFinish={finish} /> : <><TrialQuestionnaire key="trial-questionnaire" selected={selected} answers={answers} onTopicsChange={setSelected} onAnswersChange={setAnswers} onGenerate={generate} isSubmitting={submitting}
+    accessMode={accessMode} activationCode={activationCode} anonymousAllowed={anonymousAllowed} existingProfile={profileBound}
+    onAccessModeChange={mode => { setAccessMode(mode); setError(null); if (mode === "anonymous") setActivationCode(""); }}
+    onActivationCodeChange={value => { setActivationCode(value); setError(null); }}
+    />{error && <div className="mx-auto mt-5 max-w-[820px]"><p role="alert" className="border-l-2 border-red bg-red-soft px-3 py-2.5 text-[13px] leading-[1.7] text-red-ink">{error}</p><button type="button" className={buttonClass("secondary")} onClick={() => { setAnonymousAllowed(null); setPolicyAttempt(value => value + 1); }}>刷新接入方式</button></div>}</>}</main></div></div>;
 }

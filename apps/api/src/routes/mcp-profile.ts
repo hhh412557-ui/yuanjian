@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { allowMcpProfileIssue, findMcpProfileByToken, McpProfileRejected, upsertMcpProfile, type McpProfileSource } from "@yuanjian/backend/mcp-profile";
+import { allowMcpProfileIssue, findMcpProfileByToken, mcpPublicAccess, McpProfileRejected, upsertMcpProfile, type McpProfileSource } from "@yuanjian/backend/mcp-profile";
 import { config } from "@yuanjian/backend/config";
+import { redeemCustomerActivation } from "@yuanjian/customer-access/backend";
+import { z } from "zod";
 import { sendProblem } from "../http/respond.ts";
 
 const PROFILE_COOKIE = "yuaneye_mcp_profile";
@@ -11,6 +13,7 @@ interface ProfileBody {
   survey?: unknown;
   label?: unknown;
   rotate?: unknown;
+  activation_code?: unknown;
 }
 
 function cookieToken(req: FastifyRequest): string | null {
@@ -53,6 +56,14 @@ function limited(req: FastifyRequest): boolean {
 }
 
 export function registerMcpProfile(app: FastifyInstance) {
+  app.get("/api/site/mcp-access", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    try {
+      const token = bearerToken(req) ?? cookieToken(req);
+      return reply.send({ anonymous: (await mcpPublicAccess()).anonymous, hasProfile: token ? Boolean(await findMcpProfileByToken(token)) : false });
+    }
+    catch { return sendProblem(req, reply, { status: 503, code: "temporarily_unavailable", detail: "接入方式暂时无法读取，请稍后重试。" }); }
+  });
   app.get("/api/site/mcp-profile", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     const token = bearerToken(req) ?? cookieToken(req);
@@ -75,8 +86,14 @@ export function registerMcpProfile(app: FastifyInstance) {
     reply.header("Cache-Control", "no-store");
     const body = (req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {}) as ProfileBody;
     const token = bearerToken(req) ?? cookieToken(req) ?? body.token;
-    if (!token && limited(req)) return sendProblem(req, reply, { status: 429, code: "rate_limited", detail: "一小时内主题初始化次数已达上限，请稍后再试。", retryAfter: 3600 });
+    if ((!token || body.activation_code !== undefined) && limited(req)) return sendProblem(req, reply, { status: 429, code: "rate_limited", detail: "一小时内主题初始化次数已达上限，请稍后再试。", retryAfter: 3600 });
     try {
+      if (body.activation_code !== undefined) {
+        const result = await redeemCustomerActivation({ activation_code: body.activation_code, themes: body.themes, survey: body.survey });
+        setProfileCookie(req, reply, result.token);
+        return reply.code(201).send({ issued: true, token: result.token, profileId: result.profile_id,
+          userCode: result.user_code, accessMode: "activation", grant: result.grant });
+      }
       const source: McpProfileSource = "web";
       const result = await upsertMcpProfile({ ...body, token, source });
       setProfileCookie(req, reply, result.token);
@@ -86,6 +103,8 @@ export function registerMcpProfile(app: FastifyInstance) {
         ...(result.issued ? { token: result.token } : {}),
       });
     } catch (error) {
+      if (error instanceof z.ZodError) return sendProblem(req, reply, { status: 400, code: "invalid_request", detail: "请填写有效的激活码并完成主题问卷。" });
+      if ((error as { statusCode?: number }).statusCode === 400) return sendProblem(req, reply, { status: 400, code: "invalid_request", detail: (error as Error).message });
       if (error instanceof McpProfileRejected) return sendProblem(req, reply, { status: error.status, code: error.code, detail: error.message, retryAfter: error.retryAfter });
       req.log.error({ err: error }, "mcp profile api failed");
       return sendProblem(req, reply, { status: 503, code: "temporarily_unavailable", detail: "主题初始化暂时不可用，请稍后再试。", retryAfter: 30 });

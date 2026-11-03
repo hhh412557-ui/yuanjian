@@ -5,6 +5,7 @@ import { PUBLIC_API_CATEGORY_KEYS, type PublicApiCategoryKey } from "@yuanjian/c
 import type { McpTokenConfig } from "./config.ts";
 import { credential } from "./config.ts";
 import { sql } from "./db.ts";
+import { serverModules, type ProfileAccess } from "./modules.ts";
 
 const THEME_SET = new Set<string>(TRIAL_THEME_IDS);
 const TOKEN_PATTERN = /^yuanjian_[A-Za-z0-9_-]{32,160}$/;
@@ -19,6 +20,7 @@ export type McpSurvey = TrialSurveyAnswers;
 
 export interface McpProfile {
   id: string;
+  access?: ProfileAccess;
   label: string;
   themes: TrialThemeId[];
   categories: PublicApiCategoryKey[];
@@ -67,6 +69,8 @@ export interface UpsertMcpProfileResult {
 }
 
 export interface CallerProfile {
+  profileId?: string;
+  access?: ProfileAccess;
   label: string;
   themes: string[];
   categories: PublicApiCategoryKey[];
@@ -83,6 +87,19 @@ export function mcpTokenHash(token: string): string {
 
 export function newMcpToken(): string {
   return `yuanjian_${randomBytes(48).toString("base64url")}`;
+}
+
+/** Shared policy for all self-issuance paths and the MCP static-token admission path. */
+export async function mcpPublicAccess() {
+  let anonymous = true;
+  let staticCredentials = true;
+  for (const module of serverModules()) {
+    if (!module.profileAccess) continue;
+    const policy = await module.profileAccess.publicAccess?.();
+    anonymous &&= module.profileAccess.selfIssue && (policy?.anonymous ?? true);
+    staticCredentials &&= policy?.staticCredentials ?? true;
+  }
+  return { anonymous, staticCredentials };
 }
 
 function normalizeToken(value: unknown): string | null {
@@ -162,6 +179,8 @@ export function callerProfileFromToken(caller: McpTokenConfig): CallerProfile {
 
 export function callerProfileFromDb(profile: McpProfile): CallerProfile {
   return {
+    profileId: profile.id,
+    access: profile.access,
     label: profile.label,
     themes: [...profile.themes],
     categories: [...profile.categories],
@@ -194,8 +213,15 @@ export async function findMcpProfileByToken(token: string): Promise<McpProfile |
     WHERE token_hash = ${mcpTokenHash(token)} AND revoked_at IS NULL
     LIMIT 1`;
   if (!row) return null;
+  let access: ProfileAccess | undefined;
+  for (const module of serverModules()) {
+    if (!module.profileAccess) continue;
+    const resolved = await module.profileAccess.resolve(row.id);
+    if (resolved === false) return null;
+    if (resolved) access = resolved;
+  }
   void sql`UPDATE mcp_profiles SET last_used_at = now() WHERE id = ${row.id}`.catch(() => {});
-  return profileFromRow(row);
+  return { ...profileFromRow(row), ...(access ? { access } : {}) };
 }
 
 async function updateProfile(id: string, themes: TrialThemeId[], survey: McpSurvey, label?: string): Promise<McpProfile> {
@@ -230,6 +256,9 @@ export async function upsertMcpProfile(input: UpsertMcpProfileInput): Promise<Up
     return { token, issued: false, profile };
   }
 
+  if (!(await mcpPublicAccess()).anonymous) {
+    throw new McpProfileRejected(401, "unauthorized", "当前采用管理员发放凭证，请联系服务维护人申请 Token。主题问卷不会自行发放访问权限。");
+  }
   if (!survey) throw new McpProfileRejected(400, "invalid_request", "请完成主题问卷后再生成 Token。");
   const finalLabel = label ?? normalizeLabel(undefined, input.source);
 

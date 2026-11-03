@@ -148,6 +148,19 @@ function cacheFile(url: string, mode: string): string {
   return path.join(CACHE_DIR, key.slice(0, 2), key);
 }
 
+/** A preview is returned to MCP only after the worker has fetched and decoded it successfully. */
+export async function imageIsPrepared(url: string, mode: string): Promise<boolean> {
+  const file = cacheFile(url, mode);
+  try {
+    const [body, type] = await Promise.all([readFile(file), readFile(`${file}.type`, "utf8")]);
+    if (!body.length || !/^image\//.test(type)) return false;
+    const metadata = await sharp(body).metadata();
+    return (metadata.width ?? 0) >= 240 && (metadata.pageHeight ?? metadata.height ?? 0) >= 120;
+  } catch {
+    return false;
+  }
+}
+
 async function saveImage(file: string, image: { body: Buffer; type: string }): Promise<void> {
   const tmp = `${file}.${randomUUID()}.tmp`;
   await writeFile(tmp, image.body);

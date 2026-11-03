@@ -19,6 +19,7 @@ export const MCP_TOOL_NAMES = {
 export const MCP_ONBOARDING_TOOL_NAMES = {
   start: mcpToolName("start_topic_setup"),
   confirm: mcpToolName("confirm_topic_setup"),
+  redeem: mcpToolName("redeem_customer_token"),
 } as const;
 
 export const MCP_ONBOARDING_TOOLS = Object.values(MCP_ONBOARDING_TOOL_NAMES).map((name) => ({ name }));

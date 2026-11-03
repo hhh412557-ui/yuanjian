@@ -2,5 +2,6 @@
 // it has an entry for: here for its addresses (module.ts), in server.ts for its backend, in web.ts for its
 // pages' parts. Each list keeps the order its entries appear in on the site.
 import type { ModuleDeclaration } from "@yuanjian/contracts/modules";
+import customerAccess from "@yuanjian/customer-access/module";
 
-export const MODULES: readonly ModuleDeclaration[] = [];
+export const MODULES: readonly ModuleDeclaration[] = [customerAccess];

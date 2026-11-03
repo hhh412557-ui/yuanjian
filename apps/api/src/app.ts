@@ -5,6 +5,7 @@ import { OAUTH_PROBE_PATHS, resolveRedirect } from "@yuanjian/contracts/http-pol
 import { sql } from "@yuanjian/backend/db";
 import { logError } from "@yuanjian/backend/lib/log-error";
 import { serverModules } from "@yuanjian/backend/modules";
+import { RELEASE } from "@yuanjian/backend/operations/release";
 import { registerSite } from "./routes/site.ts";
 import { registerOg } from "./routes/og.ts";
 import { registerAdminAuth } from "./routes/admin-auth.ts";
@@ -87,7 +88,15 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get("/api/health", async (_req, reply) => {
     const started = Date.now();
     await sql`SELECT 1`;
-    return reply.header("Cache-Control", "no-store").send({ ok: true, db: "ok", ms: Date.now() - started, release: process.env.YUANJIAN_RELEASE ?? "dev" });
+    // `release` keeps its shape; commit/builtAt answer "is the live container this commit?" without shell access.
+    return reply.header("Cache-Control", "no-store").send({
+      ok: true,
+      db: "ok",
+      ms: Date.now() - started,
+      release: RELEASE.release,
+      commit: RELEASE.commitShort,
+      builtAt: RELEASE.builtAt,
+    });
   });
 
   registerSite(app);

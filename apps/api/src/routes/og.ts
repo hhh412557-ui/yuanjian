@@ -7,7 +7,7 @@ import { loadItemOgCard, loadItemShare } from "@yuanjian/backend/publication/og"
 import { loadReport, type ReportKind } from "@yuanjian/backend/publication/reports";
 import { findTopic, TOPIC_GROUPS, TOPICS } from "@yuanjian/backend/publication/topics";
 import { loadStoryDetail, resolveStory } from "@yuanjian/backend/publication/stories";
-import { ogEtag, renderOg, type OgCard } from "@yuanjian/backend/media/og";
+import { mcpOgEtag, ogEtag, renderMcpOg, renderOg, type OgCard } from "@yuanjian/backend/media/og";
 import { posterEtag, renderPoster, type Poster } from "@yuanjian/backend/media/poster";
 import { CARDS, ITEM_COPY, REPORTS, subjectAfter, withSubject } from "@yuanjian/site";
 import { config } from "@yuanjian/backend/config";
@@ -29,6 +29,13 @@ async function send(req: FastifyRequest, reply: FastifyReply, card: OgCard, maxA
   reply.header("ETag", tag).header("Cache-Control", cacheControl);
   if (String(req.headers["if-none-match"] ?? "").split(",").some((t) => t.trim().replace(/^W\//, "") === tag)) return reply.code(304).send();
   return reply.type("image/png").send((await renderOg(card)).png);
+}
+
+async function sendMcp(req: FastifyRequest, reply: FastifyReply, card: OgCard) {
+  const tag = `"mcp-og-${mcpOgEtag(card)}"`;
+  reply.header("ETag", tag).header("Cache-Control", CONTENT_IMAGE_CACHE);
+  if (String(req.headers["if-none-match"] ?? "").split(",").some((t) => t.trim().replace(/^W\//, "") === tag)) return reply.code(304).send();
+  return reply.type("image/png").send((await renderMcpOg(card)).png);
 }
 
 function notFound(reply: FastifyReply) {
@@ -55,6 +62,13 @@ export function registerOg(app: FastifyInstance) {
     return send(req, reply, card, 3600, CONTENT_IMAGE_CACHE);
   });
 
+  app.get("/og/mcp/items/:file", async (req, reply) => {
+    const file = (req.params as { file: string }).file;
+    if (!file.endsWith(".png")) return notFound(reply);
+    const card = await loadItemOgCard(file.slice(0, -4));
+    if (!card) return notFound(reply);
+    return sendMcp(req, reply, card);
+  });
   // Phone share poster for an article (1080×1440), generated on first request and cached by content.
   app.get("/og/posters/:file", async (req, reply) => {
     const file = (req.params as { file: string }).file;
@@ -98,6 +112,21 @@ export function registerOg(app: FastifyInstance) {
     return send(req, reply, { kicker: `主题 · ${TOPIC_GROUPS.find((g) => g.key === t.group)?.name ?? ""}`, title: `${t.name} 最新动态`, subtitle: t.definition }, 86400);
   });
 
+  app.get("/og/mcp/stories/:file", async (req, reply) => {
+    const file = (req.params as { file: string }).file;
+    if (!file.endsWith(".png")) return notFound(reply);
+    const found = await resolveStory(file.slice(0, -4));
+    if (found.kind !== "found") return notFound(reply);
+    const s = await loadStoryDetail(found.storyId);
+    if (!s) return notFound(reply);
+    return sendMcp(req, reply, {
+      kicker: s.whyHot.rank ? `热点第 ${s.whyHot.rank} · 事件` : "事件",
+      title: s.title,
+      subtitle: s.latest ?? s.digest,
+      meta: `${s.sourceCount} 个来源 · ${s.reportCount} 篇报道`,
+      accent: s.whyHot.rank ? "hot" : "teal",
+    });
+  });
   app.get("/og/stories/:file", async (req, reply) => {
     const file = (req.params as { file: string }).file;
     if (!file.endsWith(".png")) return notFound(reply);

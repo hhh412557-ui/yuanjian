@@ -18,6 +18,9 @@ import { replaceContactQr, setTargetEnabled, settingsOverview, updateBudget } fr
 import { createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource } from "@yuanjian/backend/admin/sources";
 import { sendProblem } from "../http/respond.ts";
 import { adminHandler } from "./admin-auth.ts";
+import { bindCustomerProfile, createActivationCode, createCustomer, createCustomerUser, customerOverview, issueCustomerToken, setAccessStatus, updateGrant } from "@yuanjian/customer-access/backend";
+import { customerMonitoring } from "@yuanjian/customer-access/monitoring";
+import { updateAccessPolicy } from "@yuanjian/customer-access/policy";
 
 // What every admin route reads its request with (the modules' admin routes too).
 type Q = Record<string, string | undefined>;
@@ -120,6 +123,22 @@ export function registerAdmin(app: FastifyInstance) {
     const b = body<{ reason: string }>(req);
     return orNotFound(req, reply, await deleteMcpProfile(param(req, "id"), String(b.reason ?? ""), actorOf(admin)));
   }));
+
+  // Customer identity, free authorization and controlled MCP credential issuance.
+  app.get("/api/admin/customer-access", adminHandler(async () => customerOverview()));
+  app.put("/api/admin/customer-access/policy", adminHandler(async (req, _reply, admin) => updateAccessPolicy(body(req), actorOf(admin))));
+  app.get("/api/admin/customer-access/monitoring", adminHandler(async (req) => customerMonitoring(q(req))));
+  app.post("/api/admin/customer-access/customers", adminHandler(async (req, reply, admin) => reply.code(201).send(await createCustomer(body(req), actorOf(admin)))));
+  app.post("/api/admin/customer-access/users", adminHandler(async (req, reply, admin) => reply.code(201).send(await createCustomerUser(body(req), actorOf(admin)))));
+  app.put("/api/admin/customer-access/customers/:id/grant", adminHandler(async (req, reply, admin) =>
+    orNotFound(req, reply, await updateGrant(param(req, "id"), body(req), actorOf(admin)))));
+  app.patch("/api/admin/customer-access/customers/:id/status", adminHandler(async (req, reply, admin) =>
+    orNotFound(req, reply, await setAccessStatus("customer", param(req, "id"), body(req), actorOf(admin)))));
+  app.patch("/api/admin/customer-access/users/:id/status", adminHandler(async (req, reply, admin) =>
+    orNotFound(req, reply, await setAccessStatus("user", param(req, "id"), body(req), actorOf(admin)))));
+  app.post("/api/admin/customer-access/users/:id/token", adminHandler(async (req, reply, admin) => reply.code(201).send(await issueCustomerToken(param(req, "id"), body(req), actorOf(admin)))));
+  app.post("/api/admin/customer-access/users/:id/activation", adminHandler(async (req, reply, admin) => reply.code(201).send(await createActivationCode(param(req, "id"), body(req), actorOf(admin)))));
+  app.post("/api/admin/customer-access/users/:id/bind", adminHandler(async (req, _reply, admin) => bindCustomerProfile(param(req, "id"), body(req), actorOf(admin))));
 
 
   // Models and evaluation

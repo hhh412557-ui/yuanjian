@@ -194,9 +194,56 @@ export interface RequestNotices {
   feed: (req: FastifyRequest, feedPath: string) => FeedNotice | null;
 }
 
+/** Optional policy for database-backed MCP profiles. Never contains a raw token or customer name. */
+export interface ProfileAccess {
+  userId: string;
+  customerId: string;
+  allowedTools: string[];
+  maxWindow: "7d" | "30d" | "all";
+}
+
+/** Observable metadata for one authenticated MCP tool execution. Never contains a raw token. */
+export interface ProfileUsageEvent {
+  requestId?: string;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+  resultCount?: number;
+  errorCode?: string | null;
+  retry?: boolean;
+  clientName?: string | null;
+  clientVersion?: string | null;
+  releaseId?: string | null;
+}
+
+export interface ProfileDenialEvent {
+  profileId?: string | null;
+  userId?: string | null;
+  customerId?: string | null;
+  tool?: string | null;
+  reason: string;
+  statusCode?: number;
+  requestId?: string | null;
+  clientName?: string | null;
+  clientVersion?: string | null;
+  releaseId?: string | null;
+}
+
 export interface ServerModule {
   /** Its folder under modules/. */
   name: string;
+  /** Controlled issuance, live identity authorization, and tool outcome recording. null means unbound legacy. */
+  profileAccess?: {
+    selfIssue: boolean;
+    publicAccess?: () => Promise<{ anonymous: boolean; staticCredentials: boolean }>;
+    resolve: (profileId: string) => Promise<ProfileAccess | null | false>;
+    record: (access: ProfileAccess, profileId: string, tool: string, outcome: "success" | "empty" | "error", event?: ProfileUsageEvent) => Promise<void>;
+    recordDenied?: (event: ProfileDenialEvent) => Promise<void>;
+    identifyDenied?: (tokenHash: string) => Promise<ProfileDenialEvent>;
+    recordUnbound?: (profileId: string | null, tool: string, outcome: "success" | "empty" | "error", event: ProfileUsageEvent) => Promise<void>;
+    /** Optional delivery offer after a successful content read; never schedules or sends anything. */
+    recommendDelivery?: (input: { profileId: string; access?: ProfileAccess; tool: string }) => Promise<{ text: string; data: object } | null>;
+  };
   /** Its HTTP routes, and hooks on the app such as what to flush when it closes, registered before the engine's v1 fallbacks (apps/api/src/app.ts). */
   http?: (app: FastifyInstance) => void;
   agent?: {

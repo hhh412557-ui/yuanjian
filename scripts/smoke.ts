@@ -2,6 +2,7 @@
 // deploy, and CI's check of the built site on an empty database.
 //   node scripts/smoke.ts [--base http://localhost:3000]  // local dev; Docker default is http://localhost:3100
 import { SITE } from "@yuanjian/site";
+import { MCP_ONBOARDING_TOOL_NAMES } from "@yuanjian/contracts/mcp";
 
 const at = process.argv.indexOf("--base");
 const base = (at > 0 ? process.argv[at + 1] : process.env.SITE_URL) ?? "http://localhost:3000";
@@ -52,7 +53,12 @@ const mcpUnauth = await fetch(`${base}/api/mcp`, {
   body: mcpPayload,
 });
 const mcpUnauthBody = await mcpUnauth.text();
-const mcpUnauthOk = mcpUnauth.status === 200 && mcpUnauthBody.includes("主题初始化");
+const initializeData = mcpUnauthBody.split("\n").find(line => line.startsWith("data: "))?.slice(6) ?? mcpUnauthBody;
+let onboarding: { result?: { serverInfo?: { name?: string }; instructions?: string } } = {};
+try { onboarding = JSON.parse(initializeData); } catch { /* The check below reports an invalid initialization response. */ }
+const mcpUnauthOk = mcpUnauth.status === 200 && onboarding.result?.serverInfo?.name === SITE.mcpPrefix
+  && Boolean(onboarding.result.instructions?.includes(MCP_ONBOARDING_TOOL_NAMES.start))
+  && Boolean(onboarding.result.instructions?.includes(MCP_ONBOARDING_TOOL_NAMES.redeem));
 console.log(`${mcpUnauthOk ? "✓" : "✗"} /api/mcp no token -> onboarding${mcpUnauthOk ? "" : `  HTTP ${mcpUnauth.status}`}`);
 if (!mcpUnauthOk) failed += 1;
 

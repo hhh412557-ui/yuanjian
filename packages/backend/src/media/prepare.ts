@@ -8,6 +8,7 @@ import { toFeedItemSummary } from "../publication/items.ts";
 import { loadItemOgCard } from "../publication/og.ts";
 import { renderOg } from "./og.ts";
 import { logError } from "../lib/log-error.ts";
+import { mcpImageCandidates } from "../publication/mcp-images.ts";
 
 /** The (source, mode) pairs the proxy URLs in these public answers point at. */
 export function proxiedRenditions(answers: unknown[]): Array<{ url: string; mode: string }> {
@@ -25,7 +26,8 @@ export async function prepareArticleMedia(articleId: string): Promise<{ renditio
   if (zh.kind !== "found" || original.kind !== "found") return { renditions: 0, failed: 0, animatedSaved: 0 };
   let failed = 0;
   let animatedSaved = 0;
-  const renditions = proxiedRenditions([toFeedItemSummary(zh.row), zh.item, original.item]);
+  const pictures = await mcpImageCandidates([{ id: articleId, title: zh.row.title, original: zh.row.url }]);
+  const renditions = proxiedRenditions([...pictures.values(), toFeedItemSummary(zh.row), zh.item, original.item]);
   for (const { url, mode } of renditions) {
     try {
       const image = await produceImage(url, mode);
