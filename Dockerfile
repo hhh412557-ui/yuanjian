@@ -11,11 +11,6 @@ FROM base AS check
 ARG NPM_REGISTRY=
 # Build identity. This context has no .git (see .dockerignore), so the commit cannot be discovered inside
 # the image: scripts/release.sh passes these, and they are stamped into /app/BUILD_INFO.json below.
-ARG GIT_COMMIT=unknown
-ARG GIT_BRANCH=unknown
-ARG BUILD_TIME=unknown
-ARG APP_VERSION=0.0.0
-ARG BUILD_DIRTY=0
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/

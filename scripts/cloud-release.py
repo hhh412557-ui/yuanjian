@@ -93,13 +93,13 @@ def health(commit=None):
 def restore(folder, manifest):
     # These tags refer to each role's actual previous image, even if it formerly said latest.
     for role in ('api', 'web'):
-        if inspect(manifest['previous'][role])['Id'] != manifest['previous_ids'][role]:
+        if inspect(manifest['previous'][role])['Id'] != manifest['previous_tag_ids'][role]:
             raise RuntimeError('Previous image tag no longer matches backup manifest')
     (ROOT/'docker-compose.override.yml').write_text((folder/'previous.compose.yml').read_text())
     run(compose('up', '-d', '--no-deps', '--no-build', 'api', 'web'))
     health()
     for role in ('api', 'web'):
-        if inspect('yxzc-'+role+'-1')['Image'] != manifest['previous_ids'][role]:
+        if inspect('yxzc-'+role+'-1')['Image'] != manifest['previous_tag_ids'][role]:
             raise RuntimeError('Rollback image mismatch')
     manifest['status'] = 'rolled-back'
     write_json(folder/'manifest.json', manifest)
@@ -115,13 +115,21 @@ def prepare(args, folder):
         raise RuntimeError('An existing application role is not running')
     health()
     manifest = {'id': args.id, 'commit': args.commit, 'image': args.image, 'status': 'preparing',
-                'previous': {}, 'previous_ids': {}, 'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                'previous': {}, 'previous_ids': {}, 'previous_tag_ids': {}, 'recovered_images': [], 'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
     write_json(folder/'containers.private.json', snapshots)
     for role, container in snapshots.items():
         tag = f'yuanjian-app:before-{args.id}-{role}'
-        run(['docker', 'tag', container['Image'], tag])
+        available = subprocess.run(['docker','image','inspect',container['Image']],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode == 0
+        if available:
+            run(['docker', 'tag', container['Image'], tag])
+        else:
+            # An earlier latest/prune cycle may leave only a running container. Its application
+            # files are immutable; capture them without pausing the worker. Volumes are backed up separately.
+            run(['docker','commit','--pause=false','yxzc-'+role+'-1',tag],stdout=subprocess.DEVNULL)
+            manifest['recovered_images'].append(role)
         manifest['previous'][role] = tag
         manifest['previous_ids'][role] = container['Image']
+        manifest['previous_tag_ids'][role] = inspect(tag)['Id']
     (folder/'previous.compose.yml').write_text(override(manifest['previous']))
     for name in ('.env', 'docker-compose.yml', 'docker-compose.override.yml', 'deploy/Caddyfile'):
         source = ROOT/name

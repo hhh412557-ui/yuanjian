@@ -92,7 +92,8 @@ test("customer monitoring reconciles scoped execution, denial and credential lif
   result = await customerMonitoring({ customer_id: a.customer.id });
   assert.equal(result.tokens.expired, 1);
   assert.equal(result.summary.calls, 3);
-  assert.equal(result.summary.denied, 6);
+  assert.equal(result.summary.denied, 6, JSON.stringify({ window: result.window, health: result.health,
+    rows: await sql`SELECT reason,created_at::text FROM access_denials WHERE customer_id=${a.customer.id}` }));
   assert.equal((await app.inject({ method: "GET", url: "/api/admin/customer-access/monitoring" })).statusCode, 401);
   const serialized = JSON.stringify(result);
   assert.ok(!serialized.includes(rotated.token) && !serialized.includes(mcpTokenHash(rotated.token)));

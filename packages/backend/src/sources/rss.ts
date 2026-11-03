@@ -3,6 +3,8 @@ import { XMLParser } from "fast-xml-parser";
 import { fetchListing } from "./listing-fetch.ts";
 import { collapseWhitespace, escapeXml, stripTags } from "../lib/text.ts";
 import { sanitizeBody } from "../content/sanitize.ts";
+import { articleImages } from "../content/article-images.ts";
+import type { MediaItem } from "../content/materials.ts";
 import { identityKeyFor } from "../content/materials.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { normalizeUrl } from "../lib/url.ts";
@@ -78,17 +80,29 @@ function atomLink(links: unknown, base: string): string {
   return new URL(href, linkBase).toString();
 }
 
-function imagesFrom(html: string, base: string): Array<{ kind: "image"; url: string }> {
-  const out: Array<{ kind: "image"; url: string }> = [];
-  for (const m of html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/gi)) {
+function feedImages(entry: Record<string, any>, html: string, base: string): MediaItem[] {
+  const images: MediaItem[] = articleImages(html, base);
+  const containers = [entry, ...arr<Record<string, any>>(entry["media:group"])];
+  const tagged = containers.flatMap((container) => [
+    ...arr<Record<string, any>>(container["media:content"]).filter((image) => image["@medium"] === "image" || /^image\//i.test(image["@type"] ?? "")),
+    ...arr<Record<string, any>>(container["media:thumbnail"]),
+  ]);
+  const attachments = [
+    ...arr<Record<string, any>>(entry.enclosure).filter((image) => /^image\//i.test(image["@type"] ?? "")),
+    ...arr<Record<string, any>>(entry.link).filter((image) => image["@rel"] === "enclosure" && /^image\//i.test(image["@type"] ?? "")),
+  ];
+  for (const image of [...attachments, ...tagged]) {
     try {
-      out.push({ kind: "image", url: new URL(m[1]!, base).toString() });
+      const raw = image["@url"] ?? image["@href"];
+      if (typeof raw !== "string" || !raw.trim()) continue;
+      const url = new URL(raw, base);
+      if (!/^https?:$/.test(url.protocol)) continue;
+      images.push({ kind: "image", url: url.href, width: Number(image["@width"]) || null, height: Number(image["@height"]) || null, alt: text(image["media:title"]) || null });
     } catch {
-      // ignore bad urls
+      // Ignore malformed media without losing the feed entry.
     }
-    if (out.length >= 6) break;
   }
-  return out;
+  return images.filter((image, index) => images.findIndex((other) => other.url === image.url) === index).slice(0, 12);
 }
 
 /**
@@ -190,11 +204,8 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
       const videoExcerpt = video ? mediaDescription(it) : null;
       const bodyHtmlRaw = contentEncoded || (summaryIsBody && !video ? description : "");
       const bodyHtml = bodyHtmlRaw ? sanitizeBody(bodyHtmlRaw, link) : null;
-      const enclosure = enclosures.find((e) => /^image\//.test(e?.["@type"] ?? ""));
-      const media = [
-        ...(enclosure ? [{ kind: "image" as const, url: enclosure["@url"]! }] : []),
-        ...(bodyHtmlRaw ? imagesFrom(bodyHtmlRaw, link) : []),
-      ];
+      // A teaser may carry the article picture even when it is not treated as the full body.
+      const media = feedImages(it, contentEncoded || description, link);
       out.push({
         url: link,
         ...(mediaFile ? { identityKey: identityKeyFor({ sourceId: source.id, url: guid, title, via: "fetch" }) } : {}),
@@ -203,7 +214,7 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
         publishedAt: parseDate(text(it.pubDate) || text(it["dc:date"]) || text(it.published)),
         ...feedText(bodyHtml, description ? stripTags(description) : null, source, !mediaFile && !video),
         ...(videoExcerpt ? { excerpt: videoExcerpt } : {}),
-        media: media.slice(0, 6),
+        media,
         categories: arr(it.category).map((c) => text(c)).filter(Boolean),
         raw: { guid: guid || null },
       });
@@ -235,7 +246,7 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
         sourceUpdatedAt: parseDate(text(e.updated)),
         ...feedText(bodyHtml, summary, source, !video, plainBody),
         ...(videoExcerpt ? { excerpt: videoExcerpt } : {}),
-        media: bodyHtmlRaw ? imagesFrom(bodyHtmlRaw, entryUrl) : [],
+        media: feedImages(e, bodyHtmlRaw || (atomPlainText(e.summary) === null ? text(e.summary) : ""), entryUrl),
         categories: arr(e.category).map((c: any) => c?.["@term"] ?? text(c)).filter(Boolean),
         raw: { id: text(e.id) || null },
       });
