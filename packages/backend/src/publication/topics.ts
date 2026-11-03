@@ -19,6 +19,8 @@ import { cached, type Cached } from "../lib/cache.ts";
 import { serverModules } from "../modules.ts";
 import { ITEM_COLUMNS, ITEM_FROM, toFeedItemSummary, type ItemRow } from "./items.ts";
 import { evidenceCondition, listedCondition, ownFactEvidenceCondition, seatedCondition, selectedCondition, storyReportCondition } from "./scope.ts";
+import { industryCondition, isIndustryProfile } from "./industry-relevance.ts";
+import { industryValueSql } from "./industry-value.ts";
 
 export interface Topic {
   slug: string;
@@ -28,10 +30,15 @@ export interface Topic {
   /** Companies: the subject id (industry/taxonomy.ts ENTITIES). */
   entityId: string | null;
   /**
-   * A source-bound topic: only reports from this one source id belong to it — tags and title patterns are
-   * ignored. Null for every other topic.
+   * A source-bound topic: only reports from these source ids belong to it — tags and title patterns are
+   * ignored. Empty for every other topic.
    */
-  sourceId: string | null;
+  sourceIds: string[];
+  /**
+   * A source-bound topic also needs a relevance profile (industry-relevance.ts): a source's name is not
+   * enough, since a ministry feed carries its own administration news as well. Null for tag topics.
+   */
+  relevance: string | null;
   /** Tags that put a report in the topic: a company's subject tag, a direction's or a form's tags. */
   tags: string[];
   /** Companies: a title naming the company by any of its names (a PostgreSQL regular expression). */
@@ -43,7 +50,7 @@ export interface Topic {
 interface TopicFile {
   groups: TopicGroup[];
   topics: Array<{
-    slug: string; name: string; group: TopicGroupKey; entityId?: string; sourceId?: string; aliases?: string[]; tags?: string[]; definition: string;
+    slug: string; name: string; group: TopicGroupKey; entityId?: string; sourceId?: string; sourceIds?: string[]; relevance?: string; aliases?: string[]; tags?: string[]; definition: string;
   }>;
 }
 
@@ -61,17 +68,23 @@ const file = JSON.parse(readFileSync(path.join(REPO_ROOT, "industry/topics.json"
 
 export const TOPIC_GROUPS: TopicGroup[] = file.groups;
 
-export const TOPICS: Topic[] = file.topics.map((t) => ({
-  slug: t.slug,
-  name: t.name,
-  group: t.group,
-  definition: t.definition,
-  entityId: t.entityId ?? null,
-  sourceId: t.sourceId ?? null,
-  tags: t.entityId ? [`entity:${t.entityId}`] : (t.tags ?? []),
-  pattern: t.entityId ? titlePattern(t.name, t.entityId) : null,
-  aliases: t.entityId ? [t.slug, t.name, ...nameParts(t.name), ...(t.aliases ?? [])] : [],
-}));
+export const TOPICS: Topic[] = file.topics.map((t) => {
+  if (t.relevance !== undefined && !isIndustryProfile(t.relevance)) {
+    throw new Error(`industry/topics.json: 主题 ${t.slug} 的相关性档未登记：${t.relevance}`);
+  }
+  return {
+    slug: t.slug,
+    name: t.name,
+    group: t.group,
+    definition: t.definition,
+    entityId: t.entityId ?? null,
+    sourceIds: t.sourceIds ?? (t.sourceId ? [t.sourceId] : []),
+    relevance: t.relevance ?? null,
+    tags: t.entityId ? [`entity:${t.entityId}`] : (t.tags ?? []),
+    pattern: t.entityId ? titlePattern(t.name, t.entityId) : null,
+    aliases: t.entityId ? [t.slug, t.name, ...nameParts(t.name), ...(t.aliases ?? [])] : [],
+  };
+});
 
 const BY_SLUG = new Map(TOPICS.map((t, position) => [t.slug, { topic: t, position }]));
 
@@ -92,14 +105,21 @@ export function topicBrowseLinks() {
 
 /**
  * One membership rule for topic discovery and a single topic's page and count. A source-bound topic
- * (`sourceId` set) takes that one source's reports and ignores tags and titles; every other topic keeps
- * the tag overlap — plus, for a company, the title pattern.
+ * (`sourceIds` set) takes those sources' reports — reduced to the ones its industry relevance profile
+ * accepts, since a source is a publisher, not a promise that every report is about the industry — and
+ * ignores tags and titles; every other topic keeps the tag overlap — plus, for a company, the title
+ * pattern.
  */
-function topicMatch(tags: ReturnType<typeof sql>, pattern: ReturnType<typeof sql>, sourceId: ReturnType<typeof sql>) {
-  return sql`(${sourceId} IS NULL OR p.source_id = ${sourceId})
-    AND (${sourceId} IS NOT NULL OR (p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern}
+function topicMatch(
+  tags: ReturnType<typeof sql>,
+  pattern: ReturnType<typeof sql>,
+  sourceIds: ReturnType<typeof sql>,
+  relevance: ReturnType<typeof sql>,
+) {
+  return sql`(cardinality(${sourceIds}) > 0 AND p.source_id = ANY(${sourceIds}) AND ${industryCondition(relevance)})
+    OR (cardinality(${sourceIds}) = 0 AND p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern}
       OR coalesce(p.original_title, '') ~* ${pattern}
-      OR (SELECT count(*) FROM unnest(p.tags) AS e(tag) WHERE e.tag LIKE 'entity:%') = 1)))`;
+      OR (SELECT count(*) FROM unnest(p.tags) AS e(tag) WHERE e.tag LIKE 'entity:%') = 1))`;
 }
 
 /**
@@ -109,25 +129,24 @@ function topicMatch(tags: ReturnType<typeof sql>, pattern: ReturnType<typeof sql
  */
 export function topicMembership(topics: Topic[] = TOPICS, now: Date = new Date()) {
   const rows = topics.map((t) => ({
-    slug: t.slug, tags: t.tags, pattern: t.pattern, source_id: t.sourceId, bound: t.sourceId !== null, position: position(t.slug),
+    slug: t.slug, tags: t.tags, pattern: t.pattern, source_ids: t.sourceIds, relevance: t.relevance, position: position(t.slug),
   }));
   return sql`ARRAY(
-    SELECT t.slug FROM jsonb_to_recordset(${sql.json(rows)}::jsonb) AS t(slug text, tags text[], pattern text, source_id text, bound boolean, position int)
-    WHERE (CASE WHEN t.bound THEN ${listedCondition(now)} ELSE ${seatedCondition(now)} END)
-      AND ${topicMatch(sql`t.tags`, sql`t.pattern`, sql`t.source_id`)}
+    SELECT t.slug FROM jsonb_to_recordset(${sql.json(rows)}::jsonb) AS t(slug text, tags text[], pattern text, source_ids text[], relevance text, position int)
+    WHERE (CASE WHEN cardinality(t.source_ids) > 0 THEN ${listedCondition(now)} ELSE ${seatedCondition(now)} END)
+      AND ${topicMatch(sql`t.tags`, sql`t.pattern`, sql`t.source_ids`, sql`t.relevance`)}
     ORDER BY t.position)`;
 }
 
 /** Report `p` matches topic `t` by tags, title pattern or source; the tag overlap comes first, for the tags index. */
 function inTopic(t: Topic) {
   const pattern: ReturnType<typeof sql> = t.pattern === null ? sql`NULL::text` : sql`${t.pattern}::text`;
-  const sourceId: ReturnType<typeof sql> = t.sourceId === null ? sql`NULL::text` : sql`${t.sourceId}::text`;
-  return topicMatch(sql`${t.tags}::text[]`, pattern, sourceId);
+  return topicMatch(sql`${t.tags}::text[]`, pattern, sql`${t.sourceIds}::text[]`, sql`${t.relevance}::text`);
 }
 
 /** What topic `t`'s own page lists at `now`: its seated reports, or a source-bound topic's whole listed set. */
 function topicEntry(t: Topic, now: Date) {
-  return sql`${t.sourceId === null ? seatedCondition(now) : listedCondition(now)} AND ${inTopic(t)}`;
+  return sql`${t.sourceIds.length === 0 ? seatedCondition(now) : listedCondition(now)} AND ${inTopic(t)}`;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -198,7 +217,7 @@ interface TopicIndex {
  * source-bound topic in `topics`.
  */
 async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): Promise<TopicMember[]> {
-  const bound = [...new Set(topics.map((t) => t.sourceId).filter((id): id is string => id !== null))];
+  const bound = [...new Set(topics.flatMap((t) => t.sourceIds))];
   const rows = await sql<SeatRow[]>`
     WITH seats AS (
       SELECT p.article_id AS id, p.timeline_at AS at, coalesce(p.visible_after, p.timeline_at) AS released, p.title, p.score, (s.tier = 'T1') AS first_party,
@@ -351,7 +370,9 @@ export async function loadTopicPage(slug: string, page: number, now?: Date): Pro
   const [rows, pool, brands, live] = await Promise.all([
     ids.length
       ? sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${topicEntry(topic, at)}
-          ORDER BY p.timeline_at DESC, p.article_id DESC`
+          ORDER BY date_trunc('day', p.timeline_at) DESC,
+            ${topic.relevance ? industryValueSql(topic.relevance) : sql`0::int`} DESC,
+            p.timeline_at DESC, p.article_id DESC`
       : [],
     poolTotal(topic, now),
     companyBrands(),

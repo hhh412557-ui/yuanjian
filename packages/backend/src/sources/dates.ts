@@ -32,6 +32,10 @@ export function parseLooseDate(value: string | null | undefined, utcOffset = "+0
   if (!value) return null;
   const v = value.trim();
   if (!v) return null;
+  // A date cell split over two nodes (the day in one, the year and month in the next) reads "22 2026-09";
+  // several CMSs print it that way, and no year-month-day pattern matches it as it stands.
+  const splitDay = /^(\d{1,2})\s+(\d{4})[-/.年](\d{1,2})$/.exec(v);
+  if (splitDay && calendarDay(splitDay[2]!, splitDay[3]!, splitDay[1]!)) return atOffset(splitDay[2]!, splitDay[3]!, splitDay[1]!, "00", "00", "00", utcOffset);
   const numeric = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:(?:T|\s*)(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(v);
   if (numeric && !calendarDay(numeric[1]!, numeric[2]!, numeric[3]!)) return null;
   const english = /\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?[,]?\s+(\d{4})\b/i.exec(v)

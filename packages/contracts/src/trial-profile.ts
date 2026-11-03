@@ -1,7 +1,7 @@
 import type { CategoryKey } from "./taxonomy.ts";
 import { TRIAL_THEME_TO_CATEGORY, type TrialThemeId } from "./trial-themes.ts";
 
-export type TrialSurveyFocusId = "ai-practice" | "ai-market" | "security-risk" | "security-governance";
+export type TrialSurveyFocusId = "ai-practice" | "ai-market" | "security-risk" | "security-governance" | "petrochemical-fiber";
 export type TrialSurveyGoalId = "overview" | "decision" | "risk" | "briefing";
 export type TrialSurveyDepthId = "quick" | "standard" | "deep";
 export type TrialSurveyCadenceId = "daily" | "important" | "weekly";
@@ -19,6 +19,7 @@ export const TRIAL_SURVEY_FOCUS: Array<{ id: TrialSurveyFocusId; name: string; d
   { id: "ai-market", name: "AI 产业与基础设施", description: "算力、芯片、投融资和政策变化", themes: ["ai-infra", "ai-industry"] },
   { id: "security-risk", name: "安全风险与攻击事件", description: "漏洞、威胁、勒索和数据泄露", themes: ["sec-vuln", "sec-threat", "sec-ransomware"] },
   { id: "security-governance", name: "安全研究与合规", description: "厂商研究、监管、报告和工具", themes: ["sec-vendors", "sec-policy", "sec-research"] },
+  { id: "petrochemical-fiber", name: "石油化工化纤", description: "原材料价格、产业政策、安全生产与行业动态", themes: ["petrochemical-fiber"] },
 ];
 
 export const TRIAL_SURVEY_GOALS: Array<{ id: TrialSurveyGoalId; name: string; description: string }> = [
@@ -50,9 +51,9 @@ export const EMPTY_TRIAL_SURVEY_ANSWERS: TrialSurveyAnswers = {
 // ── 试读主题（情报小样）──────────────────────────────────────────────────────────────────
 // 网页端「勾选主题 → 情报试读」用的主题定义：卡片上的名字与说明，加上从元见库里取哪一类真实内容。
 // 一个主题的 source：category 是取数的类别（industry/taxonomy.ts 的 CATEGORIES key），tag 是可选叠加的标签。
-// 试读取「精选优先，不足补已收录」，tag 拿不到内容时自动退回只按 category 取，所以 tag 只用来做细分、不会取空。
+// 常规主题按「精选优先，不足补已收录」及 category/tag 取数；有 sourceIds 的行业主题限定信源，避免泛行业内容串入。
 
-export type TrialThemeGroup = "ai" | "security";
+export type TrialThemeGroup = "ai" | "security" | "industry";
 
 /** 试读主题的文案与取数细化；category 复用 trial-themes.ts 的映射，tag 用于同一类别下的再细分。 */
 interface TrialThemeCopy {
@@ -61,9 +62,23 @@ interface TrialThemeCopy {
   name: string;
   description: string;
   tag: string | null;
+  sourceIds?: readonly string[];
+  /** 行业相关性档名（backend 的 industry-relevance.ts）；有 sourceIds 的行业主题用它逐条筛。 */
+  relevance?: string;
 }
 
-const TRIAL_THEME_COPY: readonly TrialThemeCopy[] = [
+const PETROCHEMICAL_SOURCE_IDS = [
+  "web-ccfa-news", "web-ccfa-notices", "web-ccfa-statistics",
+  "web-cpei-dynamics", "web-cpei-notices", "web-ccsa-accident-briefs",
+  "web-mem-work-dynamics", "web-mem-policy", "web-nea-news", "web-mee-policy", "web-stats-data-release",
+  // 竞品动态（桐昆集团官网）。浙杭嘉经信源不进石化小样：它们服务「AI 与数字化政策」板块。
+  "web-tk-company-news", "web-hengli-company-news", "web-rongsheng-company-news",
+  // 巨潮公告：竞品法定披露，进石化小样。
+  "json-cninfo-tongkun", "json-cninfo-hengyi", "json-cninfo-rongsheng", "json-cninfo-xinfengming",
+  "json-shfe-daily-futures", "web-ccfa-pta-spot", "web-ndrc-news", "web-ndrc-policy", "web-hengyi-company-news", "web-xinfengming-company-news",
+  "rss-bbc-chinese", "rss-guardian-world", "rss-npr-news",
+];
+export const TRIAL_THEME_COPY: readonly TrialThemeCopy[] = [
   { id: "ai-models", group: "ai", name: "大模型动态", description: "模型发布、版本变化、能力评测与安全边界。", tag: null },
   { id: "ai-agents", group: "ai", name: "AI Agent / 智能体", description: "智能体、工具调用、工作流和任务执行。", tag: "Agent" },
   { id: "ai-products", group: "ai", name: "AI 应用与产品", description: "AI 产品、功能更新和行业落地案例。", tag: null },
@@ -76,6 +91,7 @@ const TRIAL_THEME_COPY: readonly TrialThemeCopy[] = [
   { id: "sec-vendors", group: "security", name: "安全厂商、产品与技术动态", description: "安全厂商产品、检测能力和研究成果。", tag: null },
   { id: "sec-policy", group: "security", name: "政策法规与合规", description: "监管通报、政策法规、行业标准和合规要求。", tag: null },
   { id: "sec-research", group: "security", name: "安全研究、报告与工具", description: "安全研究、白皮书、开源工具和可复现分析。", tag: null },
+  { id: "petrochemical-fiber", group: "industry", name: "石油化工化纤动态", description: "行业与市场动态、产业政策、环保合规与安全生产信息。", tag: "石化化纤", sourceIds: PETROCHEMICAL_SOURCE_IDS, relevance: "petrochemical" },
 ];
 
 /** 试读主题：卡片文案 + 从元见库里取哪一类内容。 */
@@ -88,6 +104,9 @@ export interface TrialThemeDef {
   category: CategoryKey | null;
   /** 可选叠加的标签；库里没有时退回只按 category 取。 */
   tag: string | null;
+  sourceIds?: readonly string[];
+  /** 有 sourceIds 的行业主题：按这个档再筛一道相关性，避免政务综合源的行政新闻混入。 */
+  relevance?: string;
 }
 
 export const TRIAL_THEMES: readonly TrialThemeDef[] = TRIAL_THEME_COPY.map((theme) => ({ ...theme, category: TRIAL_THEME_TO_CATEGORY[theme.id] as CategoryKey }));
@@ -115,6 +134,8 @@ export interface TrialDemoItem {
   reason: string | null;
   /** 是否 AI 精选（false 为已收录、尚未入选）。 */
   selected: boolean;
+  /** 行业价值分，显示在行业主题试读卡片上。 */
+  value?: number;
 }
 
 export interface TrialDemoResponse {

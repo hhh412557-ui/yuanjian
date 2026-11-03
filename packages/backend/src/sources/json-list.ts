@@ -146,6 +146,8 @@ function embeddedJson(html: string, source: SourceRow): unknown {
 
 export async function fetchJsonList(source: SourceRow): Promise<Candidate[]> {
   const c = source.config;
+  if (c.adapter === "shfe_daily_futures") return fetchShfeDailyFutures(source);
+  if (c.adapter === "cninfo_announcements") return fetchCninfoAnnouncements(source);
   const url = String(c.url ?? "");
   const headers: Record<string, string> = { accept: "application/json, text/html;q=0.9", ...(c.headers ?? {}) };
   if (/^https:\/\/api\.github\.com\//.test(url)) {
@@ -196,4 +198,122 @@ export async function fetchJsonList(source: SourceRow): Promise<Candidate[]> {
   }
   if (items.length > 0 && out.length === 0 && !c.requireBoolean && !c.minNumeric) throw new FetchError("no items mapped (check title/url paths)");
   return out;
+}
+
+/** 巨潮资讯网（cninfo）法定披露公告：POST 表单查询，一家上市公司一个源。 */
+async function fetchCninfoAnnouncements(source: SourceRow): Promise<Candidate[]> {
+  const c = source.config;
+  const stock = String(c.stock ?? "").trim();
+  if (!stock) throw new FetchError("cninfo_announcements requires config.stock (\"code,orgId\")");
+  const column = String(c.column ?? "szse");
+  const pageSize = Math.min(Math.max(Number(c.pageSize ?? 30), 1), 100);
+  const days = Math.min(Math.max(Number(c.days ?? 60), 1), 365);
+  const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
+  const day = (offsetDays: number) => dayFmt.format(new Date(Date.now() + offsetDays * 86_400_000));
+  const form = new URLSearchParams({
+    pageNum: "1",
+    pageSize: String(pageSize),
+    column,
+    tabName: "fulltext",
+    stock,
+    isHLtitle: "false",
+    seDate: `${day(-days)}~${day(0)}`,
+  });
+  const res = await fetchListing("http://www.cninfo.com.cn/new/hisAnnouncement/query", {
+    redirectPolicy: "same-origin",
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+      accept: "application/json",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      ...(c.headers ?? {}),
+    },
+    body: form.toString(),
+    timeoutMs: 25_000,
+  });
+  if (res.status !== 200) throw new FetchError(`HTTP ${res.status}`, res.status);
+  let data: any = null;
+  try {
+    data = JSON.parse(res.text());
+  } catch {
+    throw new FetchError("response is not JSON");
+  }
+  const rows: any[] = Array.isArray(data?.announcements) ? data.announcements : [];
+  const secName = String(c.secName ?? "").trim();
+  const out: Candidate[] = [];
+  for (const a of rows) {
+    const title = String(a?.announcementTitle ?? "").replace(/<[^>]+>/g, "").trim();
+    const adjunct = String(a?.adjunctUrl ?? "").trim();
+    if (!title || !adjunct) continue;
+    const time = Number(a?.announcementTime);
+    const publishedAt = Number.isFinite(time) && time > 0 ? new Date(time) : null;
+    const summary = `${secName ? `${secName}公告：` : ""}${title}（巨潮资讯网法定信息披露，原文见链接 PDF）`;
+    out.push({
+      url: `http://static.cninfo.com.cn/${adjunct}`,
+      title,
+      author: secName || null,
+      publishedAt,
+      excerpt: summary,
+      bodyText: summary,
+      bodyStatus: "ok",
+      raw: { externalId: adjunct },
+    });
+  }
+  if (out.length === 0) throw new FetchError("no announcements mapped from cninfo response");
+  return out;
+}
+
+function shanghaiDay(value: Date): string {  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(value);
+  const values = Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+  return `${values.year}${values.month}${values.day}`;
+}
+
+function fixed(value: unknown): string {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toLocaleString("zh-CN", { maximumFractionDigits: 4 }) : "暂无";
+}
+
+async function fetchShfeDailyFutures(source: SourceRow): Promise<Candidate[]> {
+  const template = String(source.config.url ?? "");
+  let day = "";
+  let data: any = null;
+  let row: any = null;
+  for (let back = 0; back < 7; back++) {
+    day = shanghaiDay(new Date(Date.now() - back * 86_400_000));
+    const url = template.replaceAll("{YYYYMMDD}", day);
+    const res = await fetchListing(url, {
+      redirectPolicy: "same-origin",
+      headers: { accept: "application/json", ...(source.config.headers ?? {}) },
+      timeoutMs: 25_000,
+    });
+    if (res.status === 200) {
+      try {
+        data = JSON.parse(res.text());
+      } catch {
+        continue;
+      }
+      const rows = Array.isArray(data?.o_curinstrument)
+        ? data.o_curinstrument.filter((item: any) => item?.PRODUCTID === "sc_f" && item?.DELIVERYMONTH && item.DELIVERYMONTH !== "小计"
+          && Number(item.CLOSEPRICE) > 0 && Number(item.SETTLEMENTPRICE) > 0)
+        : [];
+      if (!rows.length) continue;
+      row = [...rows].sort((a, b) => Number(b.VOLUME ?? 0) - Number(a.VOLUME ?? 0))[0]!;
+      break;
+    }
+    if (res.status !== 404) throw new FetchError(`HTTP ${res.status}`, res.status);
+  }
+  if (!data || !row) throw new FetchError("SHFE finalized crude-oil report unavailable for the last 7 days", 404);
+  const reportStamp = String(data.report_date ?? day);
+  const reportDate = reportStamp.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+  const summary = `上海期货交易所原油期货 ${row.DELIVERYMONTH} 合约：开盘 ${fixed(row.OPENPRICE)}，最高 ${fixed(row.HIGHESTPRICE)}，最低 ${fixed(row.LOWESTPRICE)}，收盘 ${fixed(row.CLOSEPRICE)}，结算 ${fixed(row.SETTLEMENTPRICE)}，日涨跌 ${fixed(row.ZD1_CHG)}，成交 ${fixed(row.VOLUME)} 手。数据更新时间 ${String(data.update_date ?? "").trim() || "暂无"}。`;
+  const itemUrl = template.replaceAll("{YYYYMMDD}", day);
+  return [{
+    url: itemUrl,
+    title: `上期所原油期货主力合约日行情（${reportDate}）`,
+    publishedAt: parseLooseDate(reportDate, "+08:00"),
+    excerpt: summary,
+    bodyText: summary,
+    bodyStatus: "ok",
+    raw: { externalId: `sc_f:${reportStamp}:${row.DELIVERYMONTH}` },
+  }];
 }

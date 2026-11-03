@@ -34,6 +34,7 @@ export interface TrialTheme {
 const GROUP_COPY: Record<TrialThemeGroup, { name: string; description: string }> = {
   ai: { name: "AI 领域", description: "从模型、智能体到产业基础设施，先看影响方向，再决定深入追踪什么。" },
   security: { name: "网络安全", description: "关注漏洞、威胁、勒索与安全研究，帮助你持续掌握风险变化。" },
+  industry: { name: "行业动态", description: "聚焦石油化工化纤行业运行、产业政策和安全生产。" },
 };
 
 /**
@@ -41,7 +42,7 @@ const GROUP_COPY: Record<TrialThemeGroup, { name: string; description: string }>
  * 这里只负责分组与顺序，避免两处各写一份漂移。
  */
 export const TRIAL_THEMES: Array<{ id: TrialThemeGroup; name: string; description: string; themes: TrialTheme[] }> =
-  (["ai", "security"] as const).map((group) => ({
+  (["ai", "security", "industry"] as const).map((group) => ({
     id: group,
     name: GROUP_COPY[group].name,
     description: GROUP_COPY[group].description,

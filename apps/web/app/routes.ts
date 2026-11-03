@@ -14,6 +14,7 @@ const moduleAdminPages: RouteConfigEntry[] = MODULES.flatMap((m) => (m.adminPage
 
 export default [
   index("routes/home.tsx"),
+  route("my-feed", "routes/my-feed.tsx"),
   route("all", "routes/all.tsx"),
   route("all/search-busy", "routes/search-busy.tsx", { id: "all-search-busy" }),
   route("search-busy", "routes/search-busy.tsx", { id: "search-busy" }),

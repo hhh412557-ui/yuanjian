@@ -1,0 +1,85 @@
+// 行业板块的「企业价值」评分：决定一条内容值不值得收录，以及同一天里谁排在前面。
+//
+// 站在客户（石油化工化纤企业）的视角，一条信息值钱的程度不一样：
+//   能直接报申报、拿补贴、改造成本的政策 ＞ 竞品在做什么 ＞ 原料和产品价格 ＞ 安全环保处罚与事故 ＞ 行业背景。
+// 协会年会、技术交流会、大赛、培训班这类「活动报道」几乎不含决策信息，即使属于本行业也要压下去。
+//
+// 评分是确定性的（纯正则 + 源 + 时效），不经过模型：同一条内容任何时候算出来都一样，
+// 也便于向客户解释「为什么这条排在前面」。
+import { sql } from "../db.ts";
+
+/** 一类信息的价值：分组名、基础分、对应信源。 */
+export interface IndustryKind {
+  label: string;
+  base: number;
+  sources: readonly string[];
+}
+
+// 顺序即页面上的分组顺序：事实价格 → 价格影响 → 产业政策 → 竞品 → 工业网络安全 → 安全生产 → 行业。
+const PETROCHEMICAL_KINDS: readonly IndustryKind[] = [
+  { label: "事实价格", base: 86, sources: ["web-ccfa-pta-spot", "json-shfe-daily-futures", "web-stats-data-release"] },
+  { label: "价格影响", base: 84, sources: ["web-ndrc-news", "web-ndrc-policy", "rss-bbc-chinese", "rss-guardian-world", "rss-npr-news"] },
+  { label: "产业政策", base: 82, sources: ["web-mem-policy", "web-mee-policy"] },
+  { label: "竞品动态", base: 80, sources: ["web-tk-company-news", "web-hengyi-company-news", "web-xinfengming-company-news", "web-hengli-company-news", "web-rongsheng-company-news", "json-cninfo-tongkun", "json-cninfo-hengyi", "json-cninfo-rongsheng", "json-cninfo-xinfengming"] },
+  { label: "安全生产", base: 68, sources: ["web-ccsa-accident-briefs", "web-mem-work-dynamics"] },
+  { label: "行业与原料", base: 62, sources: ["web-ccfa-news", "web-ccfa-notices", "web-ccfa-statistics", "web-cpei-dynamics", "web-cpei-notices", "web-nea-news"] },
+];
+
+// 浙杭嘉经信政务源 → 「AI 与数字化政策」主题：一类一档，客户要的就是这类可申报的政策。
+const ZJ_DIGITAL_KINDS: readonly IndustryKind[] = [
+  { label: "AI 与数字化政策", base: 82, sources: ["web-zj-jxt-policy", "web-hangzhou-jxj-policy", "web-jiaxing-jxj-policy"] },
+];
+
+export const INDUSTRY_KINDS: Record<string, readonly IndustryKind[]> = { petrochemical: PETROCHEMICAL_KINDS, "zj-digital-policy": ZJ_DIGITAL_KINDS };
+
+/** 收录门槛：低于它不值得进客户的信息流。活动报道（基础分 − 18）和人事公示（− 32）都落在这一侧。 */
+const INDUSTRY_VALUE_FLOOR: Record<string, number> = { petrochemical: 62, "zj-digital-policy": 70 };
+
+export function industryValueFloor(profile: string): number {
+  return INDUSTRY_VALUE_FLOOR[profile] ?? 0;
+}
+
+/** 标题点名了具体品种或同业公司：越具体越能直接影响采购、报价和竞争判断。 */
+const SPECIFIC = "(PTA|聚酯|涤纶|长丝|瓶片|切片|己内酰胺|乙二醇|MEG|PX|芳烃|桐昆|恒逸|新凤鸣|荣盛|恒力|盛虹)";
+/** 标题里有可执行的动作：申报、公布、调价、投产、处罚——这类信息能直接推动一个动作。 */
+const ACTION = "(申报|征集|公示|公布|印发|下达|调整|上调|下调|涨价|跌价|投产|扩产|检修|停产|收购|并购|处罚|立案|限产|开工|发布|中标|签约|净利润|营收|同比增长|产能|战略合作|获评)";
+/** 活动报道：会议、论坛、年会、大赛、培训班。企业读不出决策信息。 */
+const EVENT = "(会议|论坛|发布会|大赛|竞赛|培训|训班|研修|讲座|宣讲|年会|座谈|研讨|讨论会|峰会|展览|博览会|揭牌|典礼|仪式|分享会|交流会|调研|走访|总结会|工作会)";
+/** 人事与内部管理：职称评审、干部考核、任职公示、社会组织管理——发在经信厅也不是产业信息。 */
+const INTERNAL = "(职称|任职|录用|招聘|人事|干部|考核|评审|表彰|工会|团委|党支部|社会组织)";
+
+const CREDIT_SPECIFIC = 8;
+const CREDIT_ACTION = 6;
+const PENALTY_EVENT = 18;
+const PENALTY_INTERNAL = 32;
+const CREDIT_WEEK = 12;
+const CREDIT_MONTH = 6;
+
+const sourceList = (ids: readonly string[]) => (ids.length ? sql(ids) : sql(["__no_source__"]));
+
+function kindsOf(profile: string): readonly IndustryKind[] {
+  const kinds = INDUSTRY_KINDS[profile];
+  if (!kinds) throw new Error(`未登记的行业价值档：${profile}`);
+  return kinds;
+}
+
+/** 这条内容属于哪一类（价格／政策／竞品／安全／行业）；未登记的源返回 NULL。 */export function industryKindSql(profile: string) {
+  const branches = kindsOf(profile).map((kind) => sql`WHEN p.source_id IN ${sourceList(kind.sources)} THEN ${kind.label}`);
+  return sql`(CASE ${branches.reduce((left, right) => sql`${left} ${right}`)} ELSE NULL::text END)`;
+}
+
+/** 企业价值分（0–100 之外不封顶也无妨，只用于排序和门槛）。 */
+export function industryValueSql(profile: string) {
+  const bases = kindsOf(profile).map((kind) => sql`WHEN p.source_id IN ${sourceList(kind.sources)} THEN ${kind.base}`);
+  const base = sql`(CASE ${bases.reduce((left, right) => sql`${left} ${right}`)} ELSE 0 END)`;
+  return sql`(
+    ${base}
+    + CASE WHEN p.title ~* ${SPECIFIC} THEN ${CREDIT_SPECIFIC} ELSE 0 END
+    + CASE WHEN p.title ~* ${ACTION} AND p.title !~* ${EVENT} AND p.title !~* ${INTERNAL} THEN ${CREDIT_ACTION} ELSE 0 END
+    - CASE WHEN p.title ~* ${EVENT} THEN ${PENALTY_EVENT} ELSE 0 END
+    - CASE WHEN p.title ~* ${INTERNAL} THEN ${PENALTY_INTERNAL} ELSE 0 END
+    + CASE WHEN coalesce(p.published_at, p.discovered_at) > now() - interval '7 days' THEN ${CREDIT_WEEK}
+           WHEN coalesce(p.published_at, p.discovered_at) > now() - interval '30 days' THEN ${CREDIT_MONTH}
+           ELSE 0 END
+  )`;
+}

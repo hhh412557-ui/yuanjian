@@ -24,6 +24,11 @@
       "key": "security",
       "name": "特色安全",
       "blurb": "浏览网络安全、漏洞与威胁情报"
+    },
+    {
+      "key": "industry",
+      "name": "行业动态",
+      "blurb": "按行业浏览：石油化工化纤的行情、政策与安全动态"
     }
   ],
   "topics": [
@@ -371,6 +376,18 @@
       "definition": "关注网络安全领域的重要动态，涵盖监管政策、漏洞风险、威胁活动与安全研究。"
     },
     {
+      "slug": "zj-digital-policy",
+      "name": "AI 与数字化政策",
+      "group": "security",
+      "sourceIds": [
+        "web-zj-jxt-policy",
+        "web-hangzhou-jxj-policy",
+        "web-jiaxing-jxj-policy"
+      ],
+      "relevance": "zj-digital-policy",
+      "definition": "浙江省经信厅与杭州、嘉兴经信局发布的网络安全、人工智能与数字化改造政策：申报通知、补贴办法与试点名单。"
+    },
+    {
       "slug": "ransomware-intelligence",
       "name": "勒索情报",
       "group": "security",
@@ -406,6 +423,40 @@
         "厂商研究"
       ],
       "definition": "安全厂商、研究团队与实验室发布的威胁报告、漏洞研究和检测建议。"
+    },
+    {
+      "slug": "petrochemical-fiber",
+      "name": "石油化工化纤",
+      "group": "industry",
+      "sourceIds": [
+        "web-ccfa-news",
+        "web-ccfa-notices",
+        "web-ccfa-statistics",
+        "web-ccfa-pta-spot",
+        "web-cpei-dynamics",
+        "web-cpei-notices",
+        "web-ccsa-accident-briefs",
+        "web-mem-work-dynamics",
+        "web-mem-policy",
+        "web-nea-news",
+        "web-mee-policy",
+        "web-stats-data-release",
+        "web-tk-company-news",
+        "json-shfe-daily-futures",
+        "json-cninfo-tongkun",
+        "json-cninfo-hengyi",
+        "json-cninfo-rongsheng",
+        "json-cninfo-xinfengming",
+        "web-ndrc-news",
+        "web-ndrc-policy",
+        "rss-bbc-chinese",
+        "rss-guardian-world",
+        "rss-npr-news",
+        "web-hengyi-company-news",
+        "web-xinfengming-company-news"
+      ],
+      "definition": "石油化工化纤行业的运行数据、原材料与产品价格、产业政策、环保合规与安全生产动态。",
+      "relevance": "petrochemical"
     }
   ]
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { beijingDate, beijingTime } from "@yuanjian/contracts/time";
+import { trialTopicsForFocus } from "../app/features/trial/data.ts";
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 after(() => {
@@ -100,4 +101,11 @@ test("reading goals restore legacy choices and persist multiple selections", asy
   state.saveOnboardingProfile({ focus: ["ai-practice"], goal: ["overview", "risk"], depth: "standard", cadence: "daily" });
   assert.deepEqual(JSON.parse(values.get(key)!).goal, ["overview", "risk"]);
   assert.deepEqual(state.getOnboardingProfile().goal, ["overview", "risk"]);
+});
+
+test("customer-industry focus is retained in the onboarding survey", async () => {
+  const { state } = await reader();
+  state.saveOnboardingProfile({ focus: ["petrochemical-fiber"], goal: ["overview"], depth: "standard", cadence: "daily" });
+  assert.deepEqual(state.getOnboardingProfile().focus, ["petrochemical-fiber"]);
+  assert.deepEqual(trialTopicsForFocus(["petrochemical-fiber"]), ["petrochemical-fiber"]);
 });

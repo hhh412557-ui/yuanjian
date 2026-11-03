@@ -96,6 +96,21 @@ function absolute(href: string | undefined, base: string): string | null {
   }
 }
 
+/**
+ * A listing may need to introduce itself differently: several government portals reject a crawler name
+ * before reading the page. Only the headers guardedFetch already treats as public are honoured, so a
+ * custom request header can never pin the redirect chain to the first origin.
+ */
+function sourceHeaders(source: SourceRow): Record<string, string> {
+  const raw = (source.config.headers ?? {}) as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const name of ["user-agent", "accept", "accept-language"]) {
+    const value = raw[name];
+    if (typeof value === "string" && value.length > 0 && value.length <= 400) out[name] = value;
+  }
+  return out;
+}
+
 async function fetchListingText(source: SourceRow): Promise<{ text: string; viaJina: boolean; base: string }> {
   const url = String(source.config.url ?? "");
   if (!url) throw new FetchError("url missing");
@@ -107,7 +122,7 @@ async function fetchListingText(source: SourceRow): Promise<{ text: string; viaJ
     const page = await jinaRead(target, { purpose: "source_listing", subject: `source:${source.id}`, cacheToleranceSeconds: source.config.cacheToleranceSeconds, format, perRead: true });
     return { text: page.markdown, viaJina: true, base: source.config.baseUrl ?? target };
   }
-  const res = await fetchListing(url, { headers: { accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8" }, timeoutMs: 25_000 });
+  const res = await fetchListing(url, { headers: { accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8", ...sourceHeaders(source) }, timeoutMs: 25_000 });
   if (res.status !== 200) throw new FetchError(`HTTP ${res.status}`, res.status);
   return { text: res.text(), viaJina: false, base: source.config.baseUrl ?? res.url };
 }
@@ -167,7 +182,13 @@ export function fromHtml(html: string, base: string, source: SourceRow): Candida
     if (!url || seen.has(url) || !allowed(url, source)) continue;
     if (!sectionsArePosts && listingItself(url, listing)) continue;
     const titleEl = c.titleSelector ? (el.is(c.titleSelector) ? el : el.find(c.titleSelector).first()) : linkEl;
-    const title = collapseWhitespace(titleEl.text() || linkEl.attr("title") || "");
+    // Some official lists put the publication date inside the same anchor as the headline.
+    // Remove that matched date node before reading the title, otherwise the date becomes part of
+    // the public headline and weakens deduplication and editorial classification.
+    const titleSource = c.publishedAtSelector && titleEl.find(c.publishedAtSelector).length
+      ? titleEl.clone().find(c.publishedAtSelector).remove().end()
+      : titleEl;
+    const title = collapseWhitespace(titleSource.text() || linkEl.attr("title") || "");
     if (!title) continue;
     let publishedAt: Date | null = null;
     if (c.publishedAtSelector) {
@@ -182,6 +203,53 @@ export function fromHtml(html: string, base: string, source: SourceRow): Candida
     out.push({ url, title, publishedAt });
   }
   return out;
+}
+
+/** The CCFA PTA branch publishes its latest inland spot quote as a public table, not linked articles. */
+function fromCcfaPtaSpot(html: string, base: string): Candidate[] {
+  const $ = cheerio.load(html);
+  const table = $("table").toArray().find((node) => {
+    const text = collapseWhitespace($(node).text());
+    return text.includes("现货价格") && text.includes("近20日涨跌幅");
+  });
+  if (!table) throw new FetchError("ccfa_pta_spot: spot-price table not found");
+
+  const rows = $(table).find("tbody tr").toArray();
+  const records = rows.map((row) => $(row).find("td").toArray().map((cell) => collapseWhitespace($(cell).text())));
+  const current = records.find((cells) => cells[1] === "PTA内盘" && /^\d{4}-\d{2}-\d{2}$/.test(cells[0] ?? ""));
+  if (!current || current.length < 9) throw new FetchError("ccfa_pta_spot: latest inland quote not found");
+
+  const [day, , price, change, changePct, fiveDay, fiveDayPct, twentyDayPct, yearPct] = current;
+  const value = Number(price?.replaceAll(",", ""));
+  const numericChange = Number(change?.replaceAll(",", ""));
+  const fiveDayChange = Number(fiveDay?.replaceAll(",", ""));
+  const publishedAt = parseLooseDate(day, "+08:00");
+  if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(numericChange) || !Number.isFinite(fiveDayChange)
+    || !publishedAt || publishedAt.getTime() > Date.now() + 3_600_000) {
+    throw new FetchError("ccfa_pta_spot: invalid quote or date");
+  }
+  if (Date.now() - publishedAt.getTime() > 7 * 86_400_000) throw new FetchError("ccfa_pta_spot: latest quote is older than 7 days");
+
+  const signed = (number: number) => `${number > 0 ? "+" : ""}${number.toLocaleString("zh-CN")}`;
+  const pct = (text: string | undefined) => {
+    const number = Number.parseFloat(text ?? "");
+    const value = text?.trim() ?? "";
+    return Number.isFinite(number) ? `${number > 0 ? "+" : ""}${value.replace(/^\+/, "")}` : "未提供";
+  };
+  const dayKey = day!.replaceAll("-", "");
+  const url = new URL(`#pta-inland-spot-${dayKey}`, base).toString();
+  const title = `PTA内盘现货价 ${value.toLocaleString("zh-CN")} 元/吨，较前日${numericChange > 0 ? "上涨" : numericChange < 0 ? "下跌" : "持平"}${Math.abs(numericChange).toLocaleString("zh-CN")} 元/吨（${pct(changePct)}）`;
+  const excerpt = `中国化学纤维工业协会 PTA 分会公开行情。报价日期：${day}；PTA内盘 ${value.toLocaleString("zh-CN")} 元/吨；单日变化 ${signed(numericChange)} 元/吨（${pct(changePct)}）；近5日 ${signed(fiveDayChange)} 元/吨（${pct(fiveDayPct)}）；近20日 ${pct(twentyDayPct)}；年内 ${pct(yearPct)}。`;
+  return [{
+    url,
+    identityKey: identityKeyForUrl(url, { keepFragment: true })!,
+    title,
+    publishedAt,
+    excerpt,
+    bodyText: excerpt,
+    bodyStatus: "ok",
+    raw: { observationDate: day, commodity: "PTA内盘", price: value, unit: "元/吨", change: numericChange },
+  }];
 }
 
 /** A changelog heading that is only a date, bare or after a short label: "时间: 2026-09-10", "时间：2024-05-17". */
@@ -340,7 +408,8 @@ export async function fetchWebList(source: SourceRow): Promise<Candidate[]> {
   const { text, viaJina, base } = await fetchListingText(source);
   const mode = source.config.adapter === "mimo_home" ? "mimo_home" : source.config.parseMode ?? (viaJina ? "markdown" : "html");
   let out: Candidate[];
-  if (mode === "mimo_home") out = await fromMimoHome(text, base, source);
+  if (source.config.adapter === "ccfa_pta_spot") out = fromCcfaPtaSpot(text, base);
+  else if (mode === "mimo_home") out = await fromMimoHome(text, base, source);
   else if (mode === "markdown") out = fromMarkdown(text, base, source);
   else if (mode === "docusaurus_changelog") out = fromDocusaurusChangelog(text, base, source);
   else if (mode === "intercom_changelog") out = fromIntercomChangelog(text, base, source);
@@ -355,6 +424,25 @@ export interface DetailNeed {
   summary: boolean;
   /** Reuse HTML already needed for metadata; never fetch a page just for this hint. */
   body?: boolean;
+}
+
+const MIN_SELECTOR_BODY_CHARS = 200;
+
+/** Some official sites keep article paragraphs in a stable container that Readability cannot score. */
+function selectedBody($: cheerio.CheerioAPI, selector: string, url: string): ExtractedBody | null {
+  const blocks = $(selector).toArray().map((el) => $.html(el) ?? "").filter(Boolean);
+  if (!blocks.length) return null;
+  const html = sanitizeBody(blocks.join(""), url);
+  const text = stripTags(html);
+  if (text.length < MIN_SELECTOR_BODY_CHARS) return null;
+  const body$ = cheerio.load(html, null, false);
+  const images = body$("img").toArray().slice(0, 12).map((el) => ({
+    kind: "image" as const,
+    url: body$(el).attr("src") ?? "",
+    width: Number(body$(el).attr("width")) || null,
+    height: Number(body$(el).attr("height")) || null,
+  })).filter((image) => image.url);
+  return { html, text, images, via: "readability", publishedAt: null };
 }
 
 /**
@@ -372,8 +460,8 @@ export async function fetchDetail(url: string, source: SourceRow, need: DetailNe
   const jina = dateInJina || titleInJina ? (await jinaRead(url, { purpose: "source_detail", subject: `source:${source.id}` })).raw : null;
   let html: string | null = null;
   let body: ExtractedBody | null = null;
-  if ((need.date && !dateInJina) || (need.title && !titleInJina) || need.summary) {
-    const res = await guardedFetch(url, { timeoutMs: 20_000 });
+  if ((need.date && !dateInJina) || (need.title && !titleInJina) || need.summary || need.body) {
+    const res = await guardedFetch(url, { timeoutMs: 20_000, headers: sourceHeaders(source) });
     if (res.status !== 200) throw new FetchError(`HTTP ${res.status} for detail`, res.status);
     html = res.text();
     if (need.body && /html/.test(res.headers.get("content-type") ?? "")) {
@@ -382,6 +470,7 @@ export async function fetchDetail(url: string, source: SourceRow, need: DetailNe
     }
   }
   const $ = html === null ? null : cheerio.load(html);
+  if (need.body && !body && $ && typeof d.bodySelector === "string") body = selectedBody($, d.bodySelector, url);
 
   let publishedAt: Date | null = null;
   const dateText = dateInJina ? jina : html;
@@ -409,9 +498,12 @@ export async function fetchDetail(url: string, source: SourceRow, need: DetailNe
   }
 
   let summary: string | null = null;
-  if (need.summary && $) {
+  if (need.summary && $ && d.summarySelector) {
     const el = $(d.summarySelector).first();
     summary = collapseWhitespace(el.attr("content") ?? el.text()) || null;
   }
+  // A listing whose summary rule finds nothing falls back to the head of the body already read.
+  // An empty summary keeps the report out of the public pool (publication/rules.ts isPoolEligible).
+  if (!summary && body) summary = collapseWhitespace(body.text).slice(0, 600) || null;
   return { publishedAt, title, summary, body };
 }

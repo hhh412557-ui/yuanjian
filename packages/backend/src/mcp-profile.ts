@@ -73,6 +73,8 @@ export interface CallerProfile {
   cadence: TrialSurveyCadenceId | null;
   depth: TrialSurveyDepthId | null;
   goal: TrialSurveyGoalId[];
+  /** 仅通配 token（MCP_TOKENS 里的 `*`）为 true：允许 window=30d/all，越过 7 天上限。 */
+  unlimitedWindow?: boolean;
 }
 
 export function mcpTokenHash(token: string): string {
@@ -129,7 +131,15 @@ export function normalizeSurvey(value: unknown): McpSurvey {
   return { focus: focus as TrialSurveyAnswers["focus"], goal: goal as TrialSurveyAnswers["goal"], depth: row.depth as TrialSurveyAnswers["depth"], cadence: row.cadence as TrialSurveyAnswers["cadence"] };
 }
 
+/**
+ * 运营用的通配主题：`MCP_TOKENS=label:token:*` 表示这个 token 不做任何主题限定。
+ * 专供内部同事 / 客户联调使用，等价于调用方每次都传 scope="all"。
+ */
+export const WILDCARD_THEME = "*";
+
 export function categoriesForThemes(themes: readonly string[]): PublicApiCategoryKey[] {
+  // 通配时不返回任何类别：resolveScope 见到空类别就按 scope="all" 处理，结果集与无限制调用一致。
+  if (themes.includes(WILDCARD_THEME)) return [];
   const publicCategories = new Set<string>(PUBLIC_API_CATEGORY_KEYS);
   return [...new Set(themes.flatMap((theme) => THEME_SET.has(theme)
     ? [TRIAL_THEME_TO_CATEGORY[theme as TrialThemeId]]
@@ -137,13 +147,16 @@ export function categoriesForThemes(themes: readonly string[]): PublicApiCategor
 }
 
 export function callerProfileFromToken(caller: McpTokenConfig): CallerProfile {
+  const wildcard = caller.themes.includes(WILDCARD_THEME);
   return {
     label: caller.label,
-    themes: [...caller.themes],
+    // 通配 token 对外不暴露 "*"，避免调用方以为自己被限定在一个叫 "*" 的主题里。
+    themes: wildcard ? [] : [...caller.themes],
     categories: categoriesForThemes(caller.themes),
     cadence: null,
     depth: null,
     goal: [],
+    unlimitedWindow: wildcard,
   };
 }
 

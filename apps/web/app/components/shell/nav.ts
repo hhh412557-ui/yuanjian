@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { subjectAfter, withSubject } from "@yuanjian/site";
 import { webModules } from "../../site-modules";
 import {
-  IconAlert, IconBolt, IconBookmark, IconDoc, IconEye, IconFlame, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconShield, IconSparkles, IconUser,
+  IconAlert, IconBolt, IconBookmark, IconChart, IconDoc, IconEye, IconFlame, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconShield, IconSparkles, IconUser,
 } from "../icons";
 
 export interface NavItem {
@@ -22,6 +22,7 @@ const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
     title: "内容",
     items: [
       { to: "/", label: "精选", icon: IconBolt, end: true },
+      { to: "/my-feed", label: "我的信息流", icon: IconSparkles },
       { to: "/all", label: subjectAfter("全部", "动态"), icon: IconList },
       { to: "/hot", label: "热点榜", icon: IconFlame },
       { to: "/daily", label: withSubject("日报"), icon: IconDoc },
@@ -35,6 +36,8 @@ const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
       { to: "/topics/network-security", label: "网络安全", icon: IconShield },
       { to: "/topics/ransomware-intelligence", label: "勒索情报", icon: IconAlert },
       { to: "/topics/threat-intelligence", label: "威胁情报", icon: IconEye },
+      { to: "/topics/zj-digital-policy", label: "AI 与数字化政策", icon: IconSparkles },
+      { to: "/topics/petrochemical-fiber", label: "石油化工化纤", icon: IconChart },
     ],
   },
   {

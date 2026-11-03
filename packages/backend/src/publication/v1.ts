@@ -11,7 +11,8 @@ import { v1Payload, type V1ItemPayload } from "./publish.ts";
 
 export interface V1ItemsQuery {
   mode: "selected" | "all";
-  window: "24h" | "7d";
+  /** 24h/7d 面向所有调用方；30d/all 只由 MCP 的不限期 token 走到这里（公开 HTTP API 不放行）。 */
+  window: "24h" | "7d" | "30d" | "all";
   by: "timeline" | "published";
   categories: PublicApiCategoryKey[] | null;
   q: string | null;
@@ -49,8 +50,9 @@ export const v1Items = sharedSearch(
 );
 
 async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult> {
-  const windowMs = query.window === "24h" ? 86400000 : 7 * 86400000;
-  const windowStart = new Date(now.getTime() - windowMs);
+  const windowMs = query.window === "24h" ? 86400000 : query.window === "7d" ? 7 * 86400000 : query.window === "30d" ? 30 * 86400000 : null;
+  // all = 不设时间下限；其余窗口从各自起点起算。
+  const windowStart = windowMs === null ? null : new Date(now.getTime() - windowMs);
   const categories = normalizeCategories(query.categories);
   const binding = queryBinding({ m: query.mode, w: query.window, b: query.by, c: categories, q: query.q });
   // by=timeline is the site's own order: a selected item at its reading-group anchor, anything else at its timeline time.
@@ -61,7 +63,7 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
     if (c.c !== binding || !Number.isSafeInteger(c.a) || !Number.isFinite(new Date(c.a).getTime())
       || typeof c.i !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(c.i)) throw new InvalidCursorError("cursor does not belong to this query");
     // The rolling window slid past the anchor: tell the client instead of returning an empty page.
-    if (c.a < windowStart.getTime()) throw new InvalidCursorError("the rolling window moved past this cursor");
+    if (windowStart && c.a < windowStart.getTime()) throw new InvalidCursorError("the rolling window moved past this cursor");
     after = { a: c.a, i: c.i };
   }
   const scope = query.mode === "selected" ? seatedCondition(now) : listedCondition(now);
@@ -70,7 +72,7 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
   const run = (db: Db) => db<(ApiItemRow & { sort_at: Date })[]>`
     SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
     WHERE ${scope} ${publicCategoriesCondition(categories)} ${publicMatchCondition(terms)}
-      AND ${sortCol} >= ${windowStart} AND ${sortCol} <= ${now}
+      AND ${sortCol} <= ${now} ${windowStart ? sql`AND ${sortCol} >= ${windowStart}` : sql``}
       ${after ? sql`AND (${sortCol}, p.article_id) < (${new Date(after.a)}, ${after.i})` : sql``}
     ORDER BY ${sortCol} DESC, p.article_id DESC
     LIMIT ${query.limit + 1}`;

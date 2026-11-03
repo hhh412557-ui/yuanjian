@@ -260,7 +260,7 @@ const EMPTY_TRIAL_PROFILE: TrialSurveyAnswers = { focus: [], goal: [], depth: "s
 function normalizeTrialProfile(value: unknown): TrialSurveyAnswers {
   if (!value || typeof value !== "object") return EMPTY_TRIAL_PROFILE;
   const profile = value as Partial<TrialSurveyAnswers>;
-  const focus = Array.isArray(profile.focus) ? profile.focus.filter((item): item is TrialSurveyAnswers["focus"][number] => item === "ai-practice" || item === "ai-market" || item === "security-risk" || item === "security-governance") : [];
+  const focus = Array.isArray(profile.focus) ? profile.focus.filter((item): item is TrialSurveyAnswers["focus"][number] => item === "ai-practice" || item === "ai-market" || item === "security-risk" || item === "security-governance" || item === "petrochemical-fiber") : [];
   // 阅读目标已改为多选；旧存档里是单个字符串，这里兼容接住。
   const storedGoal = profile.goal as unknown;
   const rawGoals: unknown[] = Array.isArray(storedGoal) ? storedGoal : typeof storedGoal === "string" ? [storedGoal] : [];

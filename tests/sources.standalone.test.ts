@@ -8,7 +8,7 @@ import http from "node:http";
 import { after, test } from "node:test";
 import { config } from "@yuanjian/backend/config";
 import { sanitizeBody, trimTrailingChrome } from "@yuanjian/backend/content/sanitize";
-import { fetchDetail, fromHtml, fromMarkdown } from "@yuanjian/backend/sources/web-list";
+import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@yuanjian/backend/sources/web-list";
 import { fetchRss } from "@yuanjian/backend/sources/rss";
 import { fetchJsonList } from "@yuanjian/backend/sources/json-list";
 import { noiseFiltered } from "@yuanjian/backend/sources/filters";
@@ -40,6 +40,8 @@ const pages: Record<string, () => string> = {
   "/ld-post": () =>
     `<html><head><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"Blog"},` +
     `{"@type":"BlogPosting","headline":"Turn REST APIs into MCP tools","datePublished":"2026-09-24"}]}</script></head><body><p>Post</p></body></html>`,
+  "/ccfa-pta.html": () => `<html><body><table><thead><tr><td>日期</td><td>现货价格</td><td>当日价格</td><td>涨跌</td><td>涨跌幅</td><td>近5日涨跌</td><td>近5日涨跌幅</td><td>近20日涨跌幅</td><td>年度涨跌幅</td></tr></thead><tbody><tr><td>2026-10-23</td><td>PTA内盘</td><td>7,100</td><td>100</td><td>1.43%</td><td>170</td><td>2.45%</td><td>-1.39%</td><td>39.30%</td></tr><tr><td>2026-10-23</td><td>PTA外盘</td><td>980</td><td>15</td><td>1.55%</td><td>26</td><td>2.73%</td><td>3.48%</td><td>50.77%</td></tr></tbody></table></body></html>`,
+  "/hengyi-post": () => `<html><body><div class="newsdetai"><p class="MsoNormal">${"恒逸石化披露经营情况及产业项目进展。".repeat(45)}</p><p class="related">相关文章</p></div></body></html>`,
 };
 const server = http.createServer((req, res) => {
   const path = req.url ?? "";
@@ -215,4 +217,23 @@ test("dates in yyyymmdd and in JSON-LD are read", async () => {
   assert.deepEqual(days.map((c) => c.publishedAt?.toISOString() ?? null), ["2026-09-22T00:00:00.000Z", null], "February 30 is no date");
   const got = await fetchDetail(`${site}/ld-post`, { id: "test-feed", config: { detail: { maxFetches: 20 } } } as never, { date: true, title: false, summary: false, body: false });
   assert.equal(got.publishedAt?.toISOString(), "2026-09-24T00:00:00.000Z");
+});
+
+test("CCFA PTA spot adapter preserves the dated inland quote and its price changes", async () => {
+  const [quote] = await fetchWebList({ id: "web-ccfa-pta-spot", config: { url: `${site}/ccfa-pta.html`, adapter: "ccfa_pta_spot" } } as never);
+  assert.equal(quote!.title, "PTA内盘现货价 7,100 元/吨，较前日上涨100 元/吨（+1.43%）");
+  assert.equal(quote!.publishedAt?.toISOString(), "2026-10-23T00:00:00.000Z");
+  assert.match(quote!.excerpt!, /近5日 \+170 元\/吨（\+2.45%）/);
+  assert.match(quote!.excerpt!, /年内 \+39\.30%/);
+  assert.equal(quote!.bodyStatus, "ok");
+  assert.match(quote!.identityKey!, /#pta-inland-spot-20261023$/);
+});
+
+test("configured detail body selector extracts official article paragraphs", async () => {
+  const got = await fetchDetail(`${site}/hengyi-post`, { id: "web-hengyi-company-news", config: { detail: { bodySelector: ".newsdetai p.MsoNormal" } } } as never,
+    { date: false, title: false, summary: false, body: true });
+  assert.equal(got.body?.via, "readability");
+  assert.ok((got.body?.text.length ?? 0) > 700);
+  assert.match(got.body!.html, /恒逸石化披露经营情况/);
+  assert.doesNotMatch(got.body!.html, /相关文章/);
 });

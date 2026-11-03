@@ -185,7 +185,9 @@ export async function collectSource(sourceId: string, opts: { force?: boolean } 
 
     // Detail pages fill missing fields within the per-run budget. Material stored before that budget
     // ran out, or during a failed detail read, can finish on a later listing run.
-    const detailBudget = Number(d?.maxFetches ?? 0);
+    // A listing that declares detail rules always gets a budget. Leaving maxFetches unset used to mean
+    // zero reads, which silently left every entry without an excerpt or body.
+    const detailBudget = Number(d?.maxFetches ?? 20);
     let detailUsed = 0;
     let detailPending = 0;
     let detailBudgetSpent = false;
@@ -205,7 +207,9 @@ export async function collectSource(sourceId: string, opts: { force?: boolean } 
         summary: !!d.summarySelector && !(stored?.excerpt || c.excerpt),
         body: source.participation_mode === "editorial" && stored?.body_status !== "ok" && !c.bodyText && (!c.bodyStatus || c.bodyStatus === "pending"),
       };
-      if (!need.date && !need.title && !need.summary) continue;
+      // A missing body is enough reason to read the detail page: the excerpt falls back to it, and an
+      // empty excerpt keeps the report out of the public pool.
+      if (!need.date && !need.title && !need.summary && !need.body) continue;
       if (detailBudgetSpent || detailUsed >= detailBudget) { detailPending += 1; continue; }
       detailUsed += 1;
       try {

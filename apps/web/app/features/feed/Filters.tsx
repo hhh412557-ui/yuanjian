@@ -30,12 +30,21 @@ function hrefWith(base: string, params: URLSearchParams, patch: Record<string, s
  * (site/site.ts WEB_CATEGORIES) show as a single tab under the label their names join into. Older 资讯 /
  * X links still filter; the choice then shows as none.
  */
-function filterOptions(base: string, params: URLSearchParams, noneLabel: string) {
-  return [
+/** One entry of the filter row: every choice is a link, so the row works without JavaScript. */
+type FilterOption = { key: string; label: string; to: string; resetScroll?: boolean };
+
+function filterOptions(base: string, params: URLSearchParams, noneLabel: string): FilterOption[] {
+  const tabs: FilterOption[] = [
     { key: "all", label: noneLabel, to: hrefWith(base, params, { category: null, channel: null }) },
     { key: "firstParty", label: CHANNEL_LABELS.firstParty, to: hrefWith(base, params, { category: null, channel: "firstParty" }) },
     ...WEB_CATEGORY_KEYS.map((k) => ({ key: k, label: webCategoryLabel(k), to: hrefWith(base, params, { category: k, channel: null }) })),
   ];
+  // 行业主题不是「类别」（类别由模型逐条打标），点进去是它自己的主题板块：放在「行业」右边，与类别 tab 并列。
+  const industryAt = tabs.findIndex((tab) => tab.key === "industry");
+  tabs.splice(industryAt < 0 ? tabs.length : industryAt + 1, 0, {
+    key: "petrochemical-fiber", label: "石油化工化纤", to: "/topics/petrochemical-fiber", resetScroll: true,
+  });
+  return tabs;
 }
 
 function filterKey(category: CategoryKey | null, channel: ChannelKey): string {

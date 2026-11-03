@@ -1,6 +1,6 @@
 import type { PublicApiCategoryKey } from "./taxonomy.ts";
 
-/** The twelve trial themes used by the first topic-initialization flow. */
+/** The trial themes used by the first topic-initialization flow. */
 export const TRIAL_THEME_IDS = [
   "ai-models",
   "ai-agents",
@@ -13,6 +13,7 @@ export const TRIAL_THEME_IDS = [
   "sec-ransomware",
   "sec-vendors",
   "sec-policy",
+  "petrochemical-fiber",
   "sec-research",
 ] as const;
 
@@ -35,5 +36,6 @@ export const TRIAL_THEME_TO_CATEGORY = {
   "sec-ransomware": "threat-intel",
   "sec-vendors": "research",
   "sec-policy": "security-advisory",
+  "petrochemical-fiber": "industry",
   "sec-research": "research",
 } as const satisfies Record<TrialThemeId, PublicApiCategoryKey>;

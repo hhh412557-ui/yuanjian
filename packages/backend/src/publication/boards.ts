@@ -8,8 +8,8 @@ import { BOARD_SOURCES } from "@yuanjian/site";
 import { sql } from "../db.ts";
 import { TOPICS } from "./topics.ts";
 
-/** Every source a topic is bound to. */
-export const BOARD_SOURCE_IDS: readonly string[] = [...new Set(TOPICS.map((t) => t.sourceId).filter((id): id is string => id !== null))];
+/** Every source a topic is bound to (topics may bind several sources). */
+export const BOARD_SOURCE_IDS: readonly string[] = [...new Set(TOPICS.flatMap((t) => t.sourceIds))];
 
 /**
  * The condition that keeps the boards out of a general list, given the viewer's filters. A category or

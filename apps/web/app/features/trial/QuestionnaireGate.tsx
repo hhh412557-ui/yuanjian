@@ -19,9 +19,10 @@ function DemoRow({ item, index }: { item: TrialDemoItem; index: number }) {
     <article className="border-t border-line py-5 first:border-t-0 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-4">
         <span className="num text-[18px] font-semibold text-accent">{String(index + 1).padStart(2, "0")}</span>
-        <span className="chip">{item.group === "ai" ? "AI 领域" : "网络安全"}</span>
+        <span className="chip">{item.group === "ai" ? "AI 领域" : item.group === "industry" ? "行业动态" : "网络安全"}</span>
         <span>{item.themeName}</span>
         {item.categoryLabel && <span className="chip">{item.categoryLabel}</span>}
+        {typeof item.value === "number" && item.value > 0 && <span className="chip">价值 {Math.round(item.value)}</span>}
         {item.selected && <span className="chip">精选</span>}
         {day && <time className="num" dateTime={item.publishedAt ?? undefined}>{day}</time>}
       </div>

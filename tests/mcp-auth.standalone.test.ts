@@ -5,7 +5,7 @@ import { after, test } from "node:test";
 import Fastify from "fastify";
 import { MCP_ONBOARDING_TOOL_NAMES, MCP_TOOL_NAMES } from "@yuanjian/contracts/mcp";
 
-process.env.MCP_TOKENS = "Alice:yuanjian_aaa:vulnerability|threat-intel;Bob:yuanjian_bbb:ai-products";
+process.env.MCP_TOKENS = "Alice:yuanjian_aaa:vulnerability|threat-intel;Bob:yuanjian_bbb:ai-products;Carol:yuanjian_all:*";
 const { registerMcp } = await import("../apps/api/src/routes/mcp.ts");
 
 const records: string[] = [];
@@ -58,9 +58,36 @@ test("MCP bootstraps topics without a token, then binds an authenticated caller 
   assert.equal(bob.statusCode, 200, bob.body);
   assert.match(resultBody(bob.body).result?.instructions ?? "", /ai-products/);
 
+  // 通配 token（MCP_TOKENS 里写 `*`）：工具全开，且不声明任何优先关注方向 —— 等价于无限制调用。
+  const carol = await post(initialize(6), "Bearer yuanjian_all");
+  assert.equal(carol.statusCode, 200, carol.body);
+  assert.doesNotMatch(resultBody(carol.body).result?.instructions ?? "", /当前调用者优先关注/);
+  const carolTools = await post({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} }, "Bearer yuanjian_all");
+  assert.deepEqual((resultBody(carolTools.body).result?.tools ?? []).map((tool) => tool.name).sort(), Object.values(MCP_TOOL_NAMES).sort());
+
   await new Promise<void>((resolve) => setImmediate(resolve));
   const logText = records.join("");
   assert.match(logText, /"caller":"Alice"/);
   assert.match(logText, /"caller":"Bob"/);
-  assert.doesNotMatch(logText, /yuanjian_aaa|yuanjian_bbb/);
+  assert.doesNotMatch(logText, /yuanjian_aaa|yuanjian_bbb|yuanjian_all/);
+});
+
+test("window=30d/all is gated to unrestricted (wildcard) tokens", async () => {
+  const call = (id: number, authorization: string) => post({
+    jsonrpc: "2.0", id, method: "tools/call",
+    params: { name: "yuanjian_get_latest", arguments: { window: "all", limit: 3 } },
+  }, authorization);
+  const body = (response: { body: string }) => JSON.parse(response.body.split("\n").find((line) => line.startsWith("data: "))?.slice(6) ?? "{}") as {
+    result?: { isError?: boolean; structuredContent?: { error?: { code?: string; message?: string } } };
+  };
+
+  // 主题限定 token：参数枚举放行，但网关明确拒绝，不许悄悄降级成 7 天。
+  const denied = body(await call(20, "Bearer yuanjian_aaa"));
+  assert.equal(denied.result?.isError, true);
+  assert.equal(denied.result?.structuredContent?.error?.code, "invalid_request");
+  assert.match(denied.result?.structuredContent?.error?.message ?? "", /不限期 token/);
+
+  // 通配 token：通过网关，继续走取数（测试环境没有可用数据库，落到 internal_error 即为放行）。
+  const allowed = body(await call(21, "Bearer yuanjian_all"));
+  assert.notEqual(allowed.result?.structuredContent?.error?.code, "invalid_request");
 });

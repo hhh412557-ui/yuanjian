@@ -412,7 +412,7 @@ export interface ReportNavigationEntry { key: string; issueNumber: number; title
 
 // Topics
 
-export type TopicGroupKey = "company" | "field" | "genre";
+export type TopicGroupKey = "company" | "field" | "genre" | "public" | "security" | "industry";
 
 export interface TopicGroup {
   key: TopicGroupKey;
