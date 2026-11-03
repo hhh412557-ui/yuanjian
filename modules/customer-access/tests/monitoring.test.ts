@@ -102,6 +102,31 @@ test("customer monitoring reconciles scoped execution, denial and credential lif
   assert.equal((await customerMonitoring({ customer_id: noActivity.customer.id })).summary.success_rate, null);
 });
 
+test("monitoring retains microseconds at an exclusive pagination cutoff", async () => {
+  const a = await identity();
+  const second = new Date(Date.now() - 2000).toISOString().slice(0, 19);
+  const until = `${second}.123500Z`;
+  for (const fraction of ["123100", "123500", "123900"]) {
+    const at = `${second}.${fraction}Z`;
+    await sql`INSERT INTO access_denials (customer_id,user_id,profile_id,reason,created_at)
+      VALUES (${a.customer.id},${a.user.id},${a.issued.profile_id},'invalid_token',${at}::text::timestamptz)`;
+    await sql`INSERT INTO access_usage (user_id,profile_id,tool,outcome,created_at)
+      VALUES (${a.user.id},${a.issued.profile_id},${T.latest},'success',${at}::text::timestamptz)`;
+    await sql`INSERT INTO access_unbound_usage (profile_id,credential_kind,tool,outcome,created_at)
+      VALUES (${a.issued.profile_id},'legacy-unbound',${T.latest},'success',${at}::text::timestamptz)`;
+  }
+  const data = await customerMonitoring({ customer_id:a.customer.id, until });
+  assert.equal(data.window.until, until);
+  assert.equal(data.summary.denied, 1);
+  assert.equal(data.summary.calls, 1);
+  assert.equal(data.recent.length, 2);
+  const legacy = await customerMonitoring({ profile_id:a.issued.profile_id, until });
+  assert.equal(legacy.summary.calls, 1);
+  await sql`DELETE FROM access_usage WHERE profile_id=${a.issued.profile_id}`;
+  await sql`DELETE FROM access_unbound_usage WHERE profile_id=${a.issued.profile_id}`;
+  await sql`DELETE FROM access_denials WHERE profile_id=${a.issued.profile_id}`;
+});
+
 test("unbound calls enter overall totals but stay outside customer rankings; history remains paginated", async () => {
   const before = await customerMonitoring();
   const legacyToken = newMcpToken();

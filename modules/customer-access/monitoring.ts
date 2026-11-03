@@ -45,15 +45,19 @@ export async function customerMonitoring(input: unknown = {}): Promise<Monitorin
     const policy = await readAccessPolicy(tx);
     // Keep PostgreSQL's microseconds: a JS millisecond cutoff can hide a just-committed event.
     const [window] = await tx<{ since: string; until: string }[]>`WITH cutoff AS (
-      SELECT least(coalesce(${f.until ?? null}::timestamptz,now()),now()) AS at
+      SELECT least(coalesce(${f.until ?? null}::text::timestamptz,now()),now()) AS at
     ) SELECT to_char((at-(${f.days}*interval '24 hours')) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since,
       to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS until FROM cutoff`;
     const { since, until } = window!;
     const untilDate = new Date(until);
+    // postgres.js serializes inferred timestamptz parameters through JS Date, losing microseconds.
+    // Force text parameters and let PostgreSQL cast them so the advertised pagination cutoff is exact.
+    const sinceAt = tx`${since}::text::timestamptz`;
+    const untilAt = tx`${until}::text::timestamptz`;
     const identity = tx`${includeCustomers} AND (${customer}::text IS NULL OR c.id=${customer}) AND (${user}::text IS NULL OR u.id=${user})`;
-    const usage = tx`a.created_at>=${since} AND a.created_at<${until} AND ${identity}
+    const usage = tx`a.created_at>=${sinceAt} AND a.created_at<${untilAt} AND ${identity}
       AND (${tool}::text IS NULL OR a.tool=${tool}) AND (${outcome}::text IS NULL OR a.outcome=${outcome})`;
-    const denied = tx`d.created_at>=${since} AND d.created_at<${until}
+    const denied = tx`d.created_at>=${sinceAt} AND d.created_at<${untilAt}
       AND (${customer}::text IS NULL OR d.customer_id=${customer}) AND (${user}::text IS NULL OR d.user_id=${user})
       AND (${profile}::text IS NULL OR d.profile_id=${profile})
       AND (${scope}='all' OR (${scope}='customers' AND d.user_id IS NOT NULL)
@@ -64,7 +68,7 @@ export async function customerMonitoring(input: unknown = {}): Promise<Monitorin
       count(*) FILTER (WHERE a.outcome='empty')::int AS empty_results, count(*) FILTER (WHERE a.outcome='error')::int AS errors,
       max(a.created_at) AS last_call_at`;
     const source = tx`FROM access_usage a JOIN access_users u ON u.id=a.user_id JOIN access_customers c ON c.id=u.customer_id WHERE ${usage}`;
-    const unboundSource = tx`FROM access_unbound_usage a WHERE a.created_at>=${since} AND a.created_at<${until}
+    const unboundSource = tx`FROM access_unbound_usage a WHERE a.created_at>=${sinceAt} AND a.created_at<${untilAt}
       AND ${customer}::text IS NULL AND ${user}::text IS NULL
       AND (${scope}='all' OR a.credential_kind=${scope}) AND (${profile}::text IS NULL OR a.profile_id=${profile})
       AND (${tool}::text IS NULL OR a.tool=${tool}) AND (${outcome}::text IS NULL OR a.outcome=${outcome})`;
@@ -104,8 +108,8 @@ export async function customerMonitoring(input: unknown = {}): Promise<Monitorin
           coalesce(g.allowed_tools,'{}'::text[]) AS allowed_tools,g.max_window,coalesce(p.themes,'{}'::text[]) AS themes,p.survey,
           CASE WHEN p.id IS NULL THEN 'not_issued' WHEN p.revoked_at IS NOT NULL THEN 'revoked'
             WHEN NOT c.active THEN 'customer_disabled' WHEN NOT u.active THEN 'user_disabled'
-            WHEN NOT coalesce(g.active,false) THEN 'grant_disabled' WHEN g.starts_at>${until} THEN 'not_started'
-            WHEN g.ends_at<=${until} THEN 'expired'
+            WHEN NOT coalesce(g.active,false) THEN 'grant_disabled' WHEN g.starts_at>${untilAt} THEN 'not_started'
+            WHEN g.ends_at<=${untilAt} THEN 'expired'
             WHEN ${policy.mode}='paid' AND g.plan_code NOT IN ('paid','internal') THEN 'plan_restricted' ELSE 'valid' END AS token_state,
           (SELECT min(a.created_at) FROM access_usage a WHERE a.user_id=u.id AND a.outcome='success') AS first_success_at,
           (SELECT max(ac.redeemed_at) FROM access_activation_codes ac WHERE ac.user_id=u.id) AS activated_at,

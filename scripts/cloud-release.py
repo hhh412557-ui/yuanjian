@@ -123,9 +123,17 @@ def prepare(args, folder):
         if available:
             run(['docker', 'tag', container['Image'], tag])
         else:
-            # An earlier latest/prune cycle may leave only a running container. Its application
-            # files are immutable; capture them without pausing the worker. Volumes are backed up separately.
-            run(['docker','commit','--pause=false','yxzc-'+role+'-1',tag],stdout=subprocess.DEVNULL)
+            # Missing parent content also breaks docker commit. Export the live root filesystem;
+            # the existing Compose environment reinstates runtime credentials on recovery.
+            exported = folder/(role+'-rootfs.tar')
+            run(['docker','export','-o',str(exported),'yxzc-'+role+'-1'])
+            cfg = container['Config']
+            changes = ['--change','WORKDIR '+(cfg.get('WorkingDir') or '/app')]
+            if cfg.get('User'): changes += ['--change','USER '+cfg['User']]
+            if cfg.get('Cmd'): changes += ['--change','CMD '+json.dumps(cfg['Cmd'])]
+            if cfg.get('Entrypoint'): changes += ['--change','ENTRYPOINT '+json.dumps(cfg['Entrypoint'])]
+            changes += ['--change','ENV NODE_ENV=production']
+            run(['docker','import',*changes,str(exported),tag],stdout=subprocess.DEVNULL)
             manifest['recovered_images'].append(role)
         manifest['previous'][role] = tag
         manifest['previous_ids'][role] = container['Image']
