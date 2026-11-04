@@ -13,6 +13,25 @@ spec.loader.exec_module(release)
 
 
 class ReleaseSafety(unittest.TestCase):
+    def test_logs_are_saved_separately_with_checksums_and_private_permissions(self):
+        with tempfile.TemporaryDirectory() as d:
+            def write_log(args, **kw):
+                kw['stdout'].write(('log for '+args[-1]+'\n').encode())
+            with patch.object(release, 'run', side_effect=write_log):
+                result = release.archive_logs(Path(d), 'before-update')
+            self.assertEqual(set(result), {'api-before-update.log', 'web-before-update.log'})
+            for name, sha in result.items():
+                file = Path(d)/name
+                self.assertEqual(sha, release.digest(file))
+                self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+
+    def test_rollback_does_not_replace_a_later_release(self):
+        manifest = {'previous_ids': {'api': 'old'}, 'previous_tag_ids': {'api': 'old'}, 'image_id': 'candidate'}
+        with patch.object(release, 'inspect', return_value={'Image': 'newer'}), patch.object(release, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'later releases first'):
+                release.restore(Path('/unused'), manifest)
+            run.assert_not_called()
+
     def test_existing_backup_cannot_be_overwritten(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(RuntimeError,'never overwrite'):

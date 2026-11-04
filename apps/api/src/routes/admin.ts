@@ -9,6 +9,8 @@ import { listAudit } from "@yuanjian/backend/audit";
 import { importSelectBenchRun, listSelectBenchRuns, selectBenchRun } from "@yuanjian/backend/admin/selectbench";
 import { modelsOverview, switchModel } from "@yuanjian/backend/admin/models";
 import { contentChain, overrideFields, rerun, searchContent, setSeoIndexed, setVisibility } from "@yuanjian/backend/admin/content";
+import { listIntelligence } from "@yuanjian/backend/admin/intelligence";
+import { releasesOverview } from "@yuanjian/backend/admin/releases";
 import { detachFromFact, mergeStories } from "@yuanjian/backend/events/corrections";
 import { banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@yuanjian/backend/admin/feedback";
 import { requeueFailedArticles, runsOverview } from "@yuanjian/backend/admin/runs";
@@ -54,6 +56,7 @@ export function registerAdmin(app: FastifyInstance) {
   app.post("/api/admin/sources/:id/fetch", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await fetchNow(param(req, "id"), actorOf(admin)))));
 
   // Content and events
+  app.get("/api/admin/intelligence", adminHandler(async (req) => listIntelligence(q(req))));
   app.get("/api/admin/content", adminHandler(async (req) => ({ rows: await searchContent(q(req).q ?? "") })));
   app.get("/api/admin/content/:id", adminHandler(async (req, reply) => orNotFound(req, reply, await contentChain(param(req, "id")))));
   app.post("/api/admin/content/:id/visibility", adminHandler(async (req, _reply, admin) => setVisibility(param(req, "id"), body(req) as never, actorOf(admin))));
@@ -98,6 +101,7 @@ export function registerAdmin(app: FastifyInstance) {
   app.post("/api/admin/processing/requeue", adminHandler(async (req, _reply, admin) => requeueFailedArticles(body(req) as never, actorOf(admin))));
 
   // Settings
+  app.get("/api/admin/releases", adminHandler(async () => releasesOverview()));
   app.get("/api/admin/settings", adminHandler(async () => settingsOverview()));
   app.post("/api/admin/settings/contact-qr", adminHandler(async (req, _reply, admin) => {
     const b = body<{ slot: "wechatQr" | "feishuQr"; image: string }>(req);

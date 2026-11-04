@@ -116,10 +116,10 @@ function topicMatch(
   sourceIds: ReturnType<typeof sql>,
   relevance: ReturnType<typeof sql>,
 ) {
-  return sql`(cardinality(${sourceIds}) > 0 AND p.source_id = ANY(${sourceIds}) AND ${industryCondition(relevance)})
+  return sql`((cardinality(${sourceIds}) > 0 AND p.source_id = ANY(${sourceIds}) AND ${industryCondition(relevance)})
     OR (cardinality(${sourceIds}) = 0 AND p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern}
       OR coalesce(p.original_title, '') ~* ${pattern}
-      OR (SELECT count(*) FROM unnest(p.tags) AS e(tag) WHERE e.tag LIKE 'entity:%') = 1))`;
+      OR (SELECT count(*) FROM unnest(p.tags) AS e(tag) WHERE e.tag LIKE 'entity:%') = 1)))`;
 }
 
 /**

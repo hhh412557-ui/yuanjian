@@ -139,6 +139,14 @@ export interface AdminContentSearch {
   rows: AdminContentRow[];
 }
 
+export interface AdminIntelligence {
+  filters: { q: string; window: "24h" | "7d" | "30d" | "all"; category: string; source: string; state: "all" | "selected" | "unselected" | "manual" | "withdrawn" | "failed"; page: number };
+  rows: Array<AdminContentRow & { summary: string | null; category: string | null; manual: boolean; eligible: boolean | null }>;
+  sources: Array<{ id: string; name: string }>;
+  total: number;
+  hasMore: boolean;
+}
+
 /** The publications row of an item, as the publish step wrote it. */
 export interface AdminPublication {
   article_id: string;
@@ -309,6 +317,34 @@ export interface AdminSettings {
   contact: { wechatQr: string | null; feishuQr: string | null };
   targets: AdminNotifyTarget[];
   budgets: AdminBudget[];
+}
+
+// Internal release records are separate from the public site changelog.
+export interface AdminReleaseEntry {
+  id: string;
+  date: string;
+  title: string;
+  scope: "local" | "cloud";
+  status: string;
+  summary: string;
+  changes: string[];
+  verification: string[];
+  limitations: string[];
+  rollback: { summary: string; command: string };
+  evidence: string[];
+}
+
+export interface AdminReleases {
+  runtime: {
+    release: string;
+    commit: string;
+    commitShort: string;
+    branch: string;
+    builtAt: string;
+    dirty: boolean;
+    source: "build-info" | "env" | "unknown";
+  };
+  entries: AdminReleaseEntry[];
 }
 
 // MCP topic profiles and bearer credentials. The raw token is never returned by a list endpoint.

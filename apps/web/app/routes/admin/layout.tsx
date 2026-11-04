@@ -29,6 +29,7 @@ const nav = (): Array<{ group: string; items: AdminNavEntry[] }> => [
     group: "内容",
     items: [
       { to: "/admin/content", label: "内容诊断" },
+      { to: "/admin/intelligence", label: "情报维护" },
       { to: "/admin/sources", label: "信源", count: "sources", tone: "bad" },
       { to: "/admin/mcp-profiles", label: "主题 Token" },
       ...webModules().flatMap((m) => m.admin?.content ?? []),
@@ -42,6 +43,7 @@ const nav = (): Array<{ group: string; items: AdminNavEntry[] }> => [
       { to: "/admin/models", label: "模型与评测" },
       { to: "/admin/selectbench", label: "SelectBench" },
       { to: "/admin/settings", label: "设置" },
+      { to: "/admin/releases", label: "版本更新" },
       { to: "/admin/audit", label: "审计记录" },
     ],
   },

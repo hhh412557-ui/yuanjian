@@ -50,6 +50,17 @@ def digest(path):
     return h.hexdigest()
 
 
+def archive_logs(folder, phase):
+    checksums = {}
+    for role in ('api', 'web'):
+        file = folder / f'{role}-{phase}.log'
+        with file.open('wb') as stream:
+            run(['docker', 'logs', '--timestamps', 'yxzc-'+role+'-1'], stdout=stream, stderr=subprocess.STDOUT)
+        os.chmod(file, 0o600)
+        checksums[file.name] = digest(file)
+    return checksums
+
+
 def db_args():
     env = dict(x.split('=', 1) for x in inspect('yxzc-db-1')['Config']['Env'])
     return ['-U', env['POSTGRES_USER'], '-d', env['POSTGRES_DB']]
@@ -93,6 +104,11 @@ def health(commit=None):
 def restore(folder, manifest):
     # These tags refer to each role's actual previous image, even if it formerly said latest.
     for role in ('api', 'web'):
+        allowed = {manifest['previous_ids'][role], manifest['previous_tag_ids'][role]}
+        if manifest.get('image_id'):
+            allowed.add(manifest['image_id'])
+        if inspect('yxzc-'+role+'-1')['Image'] not in allowed:
+            raise RuntimeError('Another release is running; roll back later releases first')
         if inspect(manifest['previous'][role])['Id'] != manifest['previous_tag_ids'][role]:
             raise RuntimeError('Previous image tag no longer matches backup manifest')
     (ROOT/'docker-compose.override.yml').write_text((folder/'previous.compose.yml').read_text())
@@ -158,6 +174,7 @@ def prepare(args, folder):
     with (folder/'previous-images.tar').open('wb') as f:
         run(['docker', 'image', 'save', *manifest['previous'].values()], stdout=f)
     manifest['checksums'] = {name: digest(folder/name) for name in ('database.dump','data.tar.gz','previous-images.tar')}
+    manifest['checksums'].update(archive_logs(folder, 'before-update'))
     manifest['status'] = 'prepared'
     write_json(folder/'manifest.json', manifest)
     print('BACKUP_READY '+str(folder), flush=True)
@@ -180,6 +197,7 @@ def deploy(args, folder, manifest):
     if acceptance.get('image_id') != image['Id'] or acceptance.get('critical_passed') is not True:
         raise RuntimeError('This exact image has not passed staged business acceptance')
     manifest['profiles_at_switch'] = profiles()
+    manifest['image_id'] = image['Id']
     write_json(folder/'manifest.json', manifest)
     # Keep the running environment (including credentials) on the server; never print it.
     api = inspect('yxzc-api-1')
@@ -190,6 +208,7 @@ def deploy(args, folder, manifest):
     try:
         with (folder/'migration.log').open('w') as log:
             run(['docker','run','--rm','--network',network,'--env-file',str(envfile),manifest['image'],'node','scripts/migrate.ts'],stdout=log,stderr=subprocess.STDOUT)
+        manifest['checksums'].update(archive_logs(folder, 'before-switch'))
         images = {**manifest['previous'], 'api': manifest['image'], 'web': manifest['image']}
         (ROOT/'docker-compose.override.yml').write_text(override(images))
         run(compose('config','--quiet'))

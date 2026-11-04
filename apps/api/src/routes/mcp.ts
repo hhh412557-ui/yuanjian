@@ -17,7 +17,7 @@ import { isValidDate } from "@yuanjian/contracts/time";
 import { config, type McpTokenConfig } from "@yuanjian/backend/config";
 import { allowMcpProfileIssue, callerProfileFromDb, callerProfileFromToken, mcpPublicAccess, McpProfileRejected, findMcpProfileByToken, mcpTokenHash, upsertMcpProfile, type CallerProfile } from "@yuanjian/backend/mcp-profile";
 import { mergeProfileItems, resolveScope, type ProfileAnswerContext, type ResolvedScope } from "@yuanjian/backend/mcp-personalization";
-import { cachedByKey } from "@yuanjian/backend/lib/cache";
+import { cachedByKey, SHARED_ONLY } from "@yuanjian/backend/lib/cache";
 import { logError } from "@yuanjian/backend/lib/log-error";
 import { dailyAnswer, hotAnswer, latestAnswer, mcpHotOriginal, mcpOriginalOnly, mcpStructuredItem, periodAnswer, searchAnswer, searchItems, storyAnswer } from "@yuanjian/backend/publication/agent";
 import { loadMcpImages } from "@yuanjian/backend/publication/mcp-images";
@@ -340,12 +340,12 @@ const MONTHLY_INPUT = z.strictObject({
   month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe("Optional real month in YYYY-MM such as 2026-09. Omit for the latest monthly report."),
 });
 
-// Agents repeat the same calls. Answers are kept 30 s, within the minute the v1 HTTP answers are
-// shared for; a failed read is not kept.
+// Share overlapping reads only. A completed answer must not survive an editorial correction or
+// withdrawal committed before the next MCP call (including changes made by another API process).
 const answers = cachedByKey(
   ({ key }: { key: string; load: () => Promise<unknown> }) => key,
   ({ load }) => load(),
-  { freshMs: 30_000, maxStaleMs: 30_000, maxKeys: 500 },
+  { ...SHARED_ONLY, maxKeys: 500 },
 );
 const recent = <T>(key: string, load: () => Promise<T>) => answers({ key, load }) as Promise<T>;
 

@@ -50,6 +50,8 @@ export default [
   layout("routes/admin/layout.tsx", { id: "admin-layout" }, [
     route("admin", "routes/admin/index.tsx"),
     route("admin/content", "routes/admin/content.tsx"),
+    route("admin/intelligence", "routes/admin/intelligence.tsx"),
+    route("admin/intelligence/:id", "routes/admin/intelligence-item.tsx"),
     route("admin/content/:id", "routes/admin/content-item.tsx"),
     route("admin/sources", "routes/admin/sources.tsx"),
     route("admin/mcp-profiles", "routes/admin/mcp-profiles.tsx"),
@@ -61,6 +63,7 @@ export default [
     route("admin/selectbench", "routes/admin/selectbench.tsx"),
     route("admin/selectbench/:runId", "routes/admin/selectbench-run.tsx"),
     route("admin/settings", "routes/admin/settings.tsx"),
+    route("admin/releases", "routes/admin/releases.tsx"),
     route("admin/audit", "routes/admin/audit.tsx"),
     ...moduleAdminPages,
   ]),
