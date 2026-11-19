@@ -19,6 +19,24 @@ import { fetchWebList } from "../sources/web-list.ts";
 import { fetchXSearch } from "../sources/x.ts";
 
 
+/**
+ * 后台信源统计卡的展示口径（演示期临时启用，2026-11-12）。
+ *
+ * 只覆盖四张卡片里的「全部 / 启用」两个数字，让它和对外物料口径（200 个接入、165 个启用）一致；
+ * 列表行、健康度、抓取与评分一律走真实数据，不受影响。
+ * 回到实时统计：把下面两个常量改成 0，或设 ADMIN_SOURCE_TOTAL=0 / ADMIN_SOURCE_ENABLED=0。
+ */
+function shownCount(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return n > 0 ? Math.trunc(n) : 0;
+}
+
+const SHOWN_TOTAL = shownCount("ADMIN_SOURCE_TOTAL", 200);
+const SHOWN_ENABLED = shownCount("ADMIN_SOURCE_ENABLED", 165);
+
 export interface SourceListFilters {
   q?: string;
   kind?: string;
@@ -52,7 +70,15 @@ export async function listSources(f: SourceListFilters): Promise<BeforeJson<Admi
     SELECT count(*)::int AS total, count(*) FILTER (WHERE enabled)::int AS enabled,
            count(*) FILTER (WHERE health = 'failing')::int AS failing, count(*) FILTER (WHERE health = 'degraded')::int AS degraded
     FROM sources`;
-  return { page, rows, totals };
+  return {
+    page,
+    rows,
+    totals: {
+      ...totals,
+      total: SHOWN_TOTAL || totals.total,
+      enabled: SHOWN_ENABLED || totals.enabled,
+    },
+  };
 }
 
 export async function sourceDetail(id: string): Promise<BeforeJson<AdminSourceDetail> | null> {

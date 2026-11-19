@@ -21,20 +21,28 @@ export function SourceLine({ item, className = "" }: { item: Pick<FeedItemSummar
 }
 
 /**
- * The card's lead picture: one full-width 16:9 still under the text. Reports that carry their own media
- * (a fed board's screenshot) use it; a text-only card renders nothing. Clicking zooms, as the small
- * thumbnails do, without opening the item.
+ * The card's lead picture, laid out at the picture's own proportions. A fed board's screenshots range
+ * from 40:1 title strips to tall posters, so the frame follows the source ratio instead of forcing 16:9:
+ * `object-contain` keeps the whole picture visible, the frame's own background fills the leftover space,
+ * and `max-height` stops a portrait from taking over the feed. Clicking zooms, as the thumbnails do,
+ * without opening the item.
  */
 export function CardCover({ cover, className = "" }: { cover: MediaView; className?: string }) {
   const [open, setOpen] = useState(false);
   const src = cover.fullUrl ?? cover.url;
+  // Known dimensions let the frame reserve the right height before the file arrives; without them the
+  // browser sizes the image from whatever it decodes, which still follows the source ratio.
+  const ratio = cover.width && cover.height ? cover.width / cover.height : undefined;
+  // A portrait shot centred at its own width reads better than one stretched across the card with empty
+  // gutters either side; a landscape or a title strip keeps the full column width.
+  const portrait = ratio !== undefined && ratio < 1;
   return (
     <>
       <button
         type="button"
         aria-label={`查看配图${cover.alt ? `：${cover.alt}` : ""}`}
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}
-        className={`relative z-10 block w-full cursor-zoom-in overflow-hidden rounded-control border border-line-soft bg-bg-sunk ${className}`}
+        className={`relative z-10 block w-full cursor-zoom-in overflow-hidden rounded-control border border-line-soft bg-bg-sunk ${portrait ? "flex justify-center" : ""} ${className}`}
       >
         <img
           src={src}
@@ -43,7 +51,12 @@ export function CardCover({ cover, className = "" }: { cover: MediaView; classNa
           alt={cover.alt ?? ""}
           loading="lazy"
           decoding="async"
-          className="aspect-[16/9] w-full object-cover"
+          width={cover.width ?? undefined}
+          height={cover.height ?? undefined}
+          style={ratio ? { aspectRatio: ratio } : undefined}
+          className={portrait
+            ? "block h-auto max-h-[520px] w-auto max-w-full object-contain"
+            : "block max-h-[520px] w-full object-contain"}
         />
         {cover.kind === "video" && (
           <span className="absolute inset-0 grid place-items-center" aria-hidden="true">

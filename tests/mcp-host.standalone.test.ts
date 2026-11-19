@@ -158,7 +158,7 @@ test("MCP answers preflights for allowed origins only", async () => {
 
 const MCP_ROUTE = new URL("../apps/api/src/routes/mcp.ts", import.meta.url).href;
 
-function checkConfiguration(siteUrl: string, allowedHosts: string, cases: Array<{ headers: Record<string, string>; status: number }>) {
+function checkConfiguration(siteUrl: string, allowedHosts: string, cases: Array<{ headers: Record<string, string>; status: number }>, nodeEnv = process.env.NODE_ENV) {
   // A process of its own sets the configuration before the route loads (the module reads it once).
   return promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
     import assert from "node:assert/strict";
@@ -176,9 +176,17 @@ function checkConfiguration(siteUrl: string, allowedHosts: string, cases: Array<
     } finally { await app.close(); }
   `, JSON.stringify(cases)], {
     cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 10000,
-    env: { ...process.env, SITE_URL: siteUrl, MCP_ALLOWED_HOSTS: allowedHosts },
+    env: { ...process.env, NODE_ENV: nodeEnv, SITE_URL: siteUrl, MCP_ALLOWED_HOSTS: allowedHosts },
   });
 }
+
+test("production MCP CORS refuses local browser origins", async () => {
+  await checkConfiguration("https://site.example", "", [
+    { headers: { host: "site.example", origin: "https://site.example" }, status: 200 },
+    { headers: { host: "site.example", origin: "http://localhost:3000" }, status: 403 },
+    { headers: { host: "site.example", origin: "https://127.0.0.1:3000" }, status: 403 },
+  ], "production");
+});
 
 // Two configurations, each in its own process, checked side by side.
 test("MCP normalizes only explicitly configured site and extra host authorities, and keeps an IPv6 site's matching Origin", async () => {

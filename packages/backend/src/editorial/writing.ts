@@ -290,6 +290,19 @@ export function buildArticlePrompt(input: TranslateInput): string {
   });
 }
 
+/**
+ * A listing that carries only a title (customs notices whose link is the PDF itself): translate the
+ * title and nothing else. The summary is the translated title — writing one from the title alone is
+ * exactly what summarize-article-empty forbids.
+ */
+export function buildTitleOnlyPrompt(input: TranslateInput): string {
+  return promptText("summarize-title-only", {
+    sourceName: sourceName(input.sourceName),
+    identity: identityPrompt(input),
+    title: input.title,
+  });
+}
+
 /** The quoted post's block, appended after a blank line when there is one. */
 function quotedBlock(input: TranslateInput, name: string): string {
   if (!input.quotedText) return "";

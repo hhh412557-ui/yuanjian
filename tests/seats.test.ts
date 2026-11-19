@@ -11,7 +11,7 @@ import { upsertMaterial } from "@yuanjian/backend/content/materials";
 import { stopBoss } from "@yuanjian/backend/jobs/queue";
 import { publishArticle } from "@yuanjian/backend/publication/publish";
 import { ITEM_COPY } from "@yuanjian/site";
-import { encodeCursor, decodeCursor, queryBinding } from "@yuanjian/backend/lib/cursor";
+import { encodeCursor, decodeSignedCursor, queryBinding } from "@yuanjian/backend/lib/cursor";
 import { loadTimeline } from "@yuanjian/backend/publication/timeline";
 import { buildApp } from "../apps/api/src/app.ts";
 
@@ -130,7 +130,7 @@ test("a broken or empty snapshot page asks for a new snapshot", async () => {
 // discard good state.
 test('malformed cursor fields are client errors, never database errors or usable sync state', async () => {
   const snapshot = (await get('/api/v1/selected/snapshot?limit=1')).json;
-  const sync = decodeCursor('ax1', snapshot.cursor);
+  const sync = decodeSignedCursor('ax2', snapshot.cursor);
   const page = { ...sync, k: 'page', a: 'anchor', t: new Date().toISOString() };
   for (const patch of [{ w: -1 }, { w: 0.5 }, { w: 1e100 }, { a: null }, { a: 3 }, { t: null }, { t: 'invalid' }, { w: Number(sync.w) + 1 }]) {
     const res = await get(`/api/v1/selected/snapshot?page=${encodeCursor('ax1', { ...page, ...patch })}`);

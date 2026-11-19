@@ -1,7 +1,7 @@
 import type { CategoryKey } from "./taxonomy.ts";
 import { TRIAL_THEME_TO_CATEGORY, type TrialThemeId } from "./trial-themes.ts";
 
-export type TrialSurveyFocusId = "ai-practice" | "ai-market" | "security-risk" | "security-governance" | "petrochemical-fiber";
+export type TrialSurveyFocusId = "ai-practice" | "ai-market" | "security-risk" | "security-governance" | "petrochemical-fiber" | "customs-compliance";
 export type TrialSurveyGoalId = "overview" | "decision" | "risk" | "briefing";
 export type TrialSurveyDepthId = "quick" | "standard" | "deep";
 export type TrialSurveyCadenceId = "daily" | "important" | "weekly";
@@ -20,6 +20,7 @@ export const TRIAL_SURVEY_FOCUS: Array<{ id: TrialSurveyFocusId; name: string; d
   { id: "security-risk", name: "安全风险与攻击事件", description: "漏洞与补丁、在野利用和影响范围、攻击组织/恶意软件/钓鱼/供应链事件、勒索与公开数据泄露及应急处置。", themes: ["sec-vuln", "sec-threat", "sec-ransomware"] },
   { id: "security-governance", name: "安全研究与合规", description: "安全厂商和产品能力、研究报告与工具、监管通报、法规标准、网络与数据安全合规及处置要求。", themes: ["sec-vendors", "sec-policy", "sec-research"] },
   { id: "petrochemical-fiber", name: "石油化工化纤", description: "原油及化纤原料的价格和供需、产能与企业经营、产业政策、环保合规、生产安全事故和行业技术动态。", themes: ["petrochemical-fiber"] },
+  { id: "customs-compliance", name: "关务与关税合规", description: "各国海关、税务与贸易主管部门的关税政策、进出口管制、原产地规则、归类与税率、贸易救济措施及合规要求。", themes: ["customs-compliance"] },
 ];
 
 export const TRIAL_SURVEY_GOALS: Array<{ id: TrialSurveyGoalId; name: string; description: string }> = [
@@ -78,6 +79,13 @@ const PETROCHEMICAL_SOURCE_IDS = [
   "json-shfe-daily-futures", "web-ccfa-pta-spot", "web-ndrc-news", "web-ndrc-policy", "web-hengyi-company-news", "web-xinfengming-company-news",
   "rss-bbc-chinese", "rss-guardian-world", "rss-npr-news",
 ];
+const CUSTOMS_SOURCE_IDS = [
+  "web-eu-tax-customs-news", "web-jp-customs-news", "rss-us-cbp-newsroom", "rss-sg-customs-news",
+  "rss-id-kemenkeu-jdih", "web-th-customs-news", "web-th-customs-announce", "web-rs-customs-vesti",
+  "web-sg-iras-newsroom", "web-eec-news", "web-cn-gss-tariff", "web-wco-newsroom", "rss-wto-news",
+  "json-fr-cbp-documents", "json-fr-ustr-documents", "json-fr-ita-documents",
+  "json-fr-ofac-documents", "json-fr-bis-documents", "json-fr-itc-documents",
+];
 export const TRIAL_THEME_COPY: readonly TrialThemeCopy[] = [
   { id: "ai-models", group: "ai", name: "大模型动态", description: "关注模型厂商的新模型和版本迭代、上下文与多模态能力、公开评测表现、调用价格及已披露的安全边界。", tag: null },
   { id: "ai-agents", group: "ai", name: "AI Agent / 智能体", description: "关注智能体架构、工具与 MCP 调用、规划和记忆、自动化工作流、运行可靠性及实际任务落地。", tag: "Agent" },
@@ -92,6 +100,7 @@ export const TRIAL_THEME_COPY: readonly TrialThemeCopy[] = [
   { id: "sec-policy", group: "security", name: "政策法规与合规", description: "关注网络与数据安全相关法律法规、监管要求、行政通报、行业标准、实施时间和企业合规影响。", tag: null },
   { id: "sec-research", group: "security", name: "安全研究、报告与工具", description: "关注漏洞机理和攻防研究、白皮书与趋势报告、开源安全工具、检测规则及可复现的技术分析。", tag: null },
   { id: "petrochemical-fiber", group: "industry", name: "石油化工化纤动态", description: "关注原料和产品价格、供需与产能、重点企业经营、产业政策、环保合规、安全生产及化纤产业链变化。", tag: "石化化纤", sourceIds: PETROCHEMICAL_SOURCE_IDS, relevance: "petrochemical" },
+  { id: "customs-compliance", group: "industry", name: "关务与关税合规", description: "关注各国海关、税务与财政主管部门发布的关税政策、进出口管制、原产地规则、贸易救济措施与合规要求，以及世界海关组织、世贸组织等国际规则机构的最新动态。", tag: "关务合规", sourceIds: CUSTOMS_SOURCE_IDS, relevance: "customs-compliance" },
 ];
 
 /** 试读主题：卡片文案 + 从元见库里取哪一类内容。 */

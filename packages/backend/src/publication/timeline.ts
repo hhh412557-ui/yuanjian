@@ -6,7 +6,7 @@ import { sql } from "../db.ts";
 import { cachedByKey } from "../lib/cache.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeRow } from "./representative.ts";
 import { boardSourceCondition } from "./boards.ts";
-import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
+import { decodeSignedCursor, encodeSignedCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
 import {
   ITEM_COLUMNS, ITEM_FROM, categoryCondition, categoryWeight, channelCondition, beijingDay, tagCondition, toFeedItemSummary,
   type ItemRow,
@@ -105,7 +105,7 @@ export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineRespo
   const bind = binding(q);
   let after: { a: number; g: string; d: string; w: number } | null = null;
   if (q.cursor) {
-    const c = decodeCursor<{ a: number; g: string; d: string; w: number; b: string }>("tl3", q.cursor);
+    const c = decodeSignedCursor<{ a: number; g: string; d: string; w: number; b: string }>("tl4", q.cursor);
     if (c.b !== bind || typeof c.a !== "number" || typeof c.g !== "string" || typeof c.d !== "string" || typeof c.w !== "number") {
       throw new InvalidCursorError("cursor does not match this query");
     }
@@ -175,6 +175,6 @@ export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineRespo
   const dayCounts = countTimelineDays(grouped, days);
 
   const last = page[page.length - 1];
-  const nextCursor = hasMore && last ? encodeCursor("tl3", { a: last.anchor_at.getTime(), g: last.gk, d: last.day, w: last.weight, b: bind }) : null;
+  const nextCursor = hasMore && last ? encodeSignedCursor("tl4", { a: last.anchor_at.getTime(), g: last.gk, d: last.day, w: last.weight, b: bind }) : null;
   return { filters: { channel: q.channel, category: q.category, tag: q.tag }, cards, nextCursor, dayCounts };
 }

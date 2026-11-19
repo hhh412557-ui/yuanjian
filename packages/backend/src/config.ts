@@ -1,6 +1,7 @@
 // Runtime configuration. Secrets are loaded per group (models, collectors, integrations, auth)
 // from dotenv files, and only by the backend processes that need them.
 import { existsSync, readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import { DEPLOYMENT, SITE } from "@yuanjian/site";
@@ -130,5 +131,20 @@ export function assertProductionSecrets(names: ReadonlyArray<readonly [Credentia
   }
   for (const key of Object.keys(env)) if (key.startsWith("DEV_AUTH_")) problems.push(`${key} (dev login bypass)`);
   if (config.allowPrivateNetworkFetch) problems.push("ALLOW_PRIVATE_NETWORK_FETCH");
+  try {
+    const site = new URL(config.siteUrl);
+    const host = site.hostname.toLowerCase();
+    const privateIpv4 = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+    if (
+      site.protocol !== "https:"
+      || host === "localhost"
+      || host === "::1"
+      || privateIpv4
+      || isIP(host) !== 0
+      || (site.port !== "" && site.port !== "443")
+    ) problems.push("SITE_URL (must be a public HTTPS domain without a custom port)");
+  } catch {
+    problems.push("SITE_URL (invalid URL)");
+  }
   if (problems.length > 0) throw new Error(`Refusing to start in production: ${problems.join(", ")}`);
 }

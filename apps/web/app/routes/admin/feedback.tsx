@@ -8,6 +8,7 @@ import { useAdminAction } from "../../features/admin/action";
 import { bj } from "../../features/admin/format";
 import { FEEDBACK_STATUS } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, Card, Empty, FilterChips, Input, Pager, ReasonDialog, Select, Textarea, Time } from "../../features/admin/ui";
+import { safeHttpHref } from "../../lib/safe-url";
 
 
 
@@ -25,6 +26,7 @@ function FeedbackCard({ f }: { f: AdminFeedbackRow }) {
   const [dialog, setDialog] = useState<null | "ban" | "erase">(null);
   const base = `/api/admin/feedback/${f.id}`;
   const version = new Date(f.updated_at).toISOString();
+  const pageHref = safeHttpHref(f.page_url);
   return (
     <article className="rounded-panel bg-surface p-4 ring-1 ring-line">
       <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-3">
@@ -32,7 +34,9 @@ function FeedbackCard({ f }: { f: AdminFeedbackRow }) {
         <Badge tone={TONE[f.status] ?? "muted"}>{FEEDBACK_STATUS[f.status] ?? f.status}</Badge>
         <Time at={f.created_at} />
         {f.email && <a className="text-accent" href={`mailto:${f.email}`}>{f.email}</a>}
-        {f.page_url && <a className="max-w-[320px] truncate hover:text-accent" href={f.page_url} target="_blank" rel="noreferrer">{f.page_url}</a>}
+        {pageHref
+          ? <a className="max-w-[320px] truncate hover:text-accent" href={pageHref} target="_blank" rel="noopener noreferrer">{f.page_url}</a>
+          : f.page_url && <span className="max-w-[320px] truncate text-ink-4" title="不安全的页面地址，已禁用链接">{f.page_url}</span>}
         {f.from_source > 1 && <Badge tone="info" title="同一来源（IP 与浏览器家族的不可逆标识）">同来源 {f.from_source} 条</Badge>}
         {f.banned && <Badge tone="bad">来源已封禁</Badge>}
         {!f.forwarded_at && f.status === "new" && (

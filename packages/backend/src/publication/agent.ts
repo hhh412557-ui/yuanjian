@@ -53,6 +53,7 @@ export function stamp(at: string | Date, now = Date.now()): string {
 }
 
 const linkText = (title: string) => title.replace(/([[\]])/g, "\\$1");
+const markdownText = (value: string) => value.replace(/([\\`*_{}\[\]<>()#+\-.!|])/g, "\\$1");
 const category = (key: string | null) => (key && isCategoryKey(key) ? CATEGORY_LABELS[key] : null);
 
 function imageLines(image: McpSourceImage | undefined): string[] {
@@ -132,16 +133,17 @@ export function latestAnswer(res: V1ItemsResult, q: LatestQuery, profile?: Profi
 }
 
 /** Editorial picks first; only when they have nothing is the whole public pool searched (as MCP always did). */
-export async function searchItems(q: string, window: AgentWindow, cat: PublicApiCategoryKey | readonly PublicApiCategoryKey[] | null, limit: number, load = v1Items) {
+export async function searchItems(q: string, window: AgentWindow, cat: PublicApiCategoryKey | readonly PublicApiCategoryKey[] | null, limit: number, load = v1Items, relevance: readonly string[] | null = null) {
+  if (/[\u0000-\u001f\u007f]/u.test(q)) throw new Error("search query contains control characters");
   const categories = cat === null ? null : Array.isArray(cat) ? [...cat] : [cat as PublicApiCategoryKey];
-  const query = (mode: "selected" | "all") => ({ mode, window, by: "timeline" as const, categories, q, limit, cursor: null });
+  const query = (mode: "selected" | "all") => ({ mode, window, by: "timeline" as const, categories, industryRelevance: relevance, q, limit, cursor: null });
   const picks = await load(query("selected"));
   if (picks.items.length) return { res: picks, expanded: false };
   return { res: await load(query("all")), expanded: true };
 }
 
 export function searchAnswer(found: { res: V1ItemsResult; expanded: boolean }, q: { q: string; window: AgentWindow; category: PublicApiCategoryKey | null }, profile?: ProfileAnswerContext, presentation: McpPresentation = {}): string {
-  const title = [`${SITE.name} 搜索「${q.q}」`, category(q.category), WINDOW_ZH[q.window]].filter(Boolean).join(" · ");
+  const title = [`${SITE.name} 搜索「${markdownText(q.q)}」`, category(q.category), WINDOW_ZH[q.window]].filter(Boolean).join(" · ");
   const { res, expanded } = found;
   const profileLines = profile ? profileAnswerLine(profile) : [];
   if (!res.items.length) {

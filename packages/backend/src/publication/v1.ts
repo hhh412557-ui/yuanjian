@@ -1,13 +1,16 @@
 // v1 items and the selected sync (snapshot + changes), read from the same public read layer.
 import type { PublicApiCategoryKey } from "@yuanjian/contracts/taxonomy";
 import { sql, type Db } from "../db.ts";
-import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
+import { decodeCursor, decodeSignedCursor, encodeCursor, encodeSignedCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
 import { newShortId } from "../lib/ids.ts";
-import { publicCategoriesCondition, API_ITEM_COLUMNS, API_ITEM_FROM, type ApiItemRow } from "./items.ts";
+import { publicCategoryKeys, API_ITEM_COLUMNS, API_ITEM_FROM, type ApiItemRow } from "./items.ts";
+import { industryProfileCondition } from "./industry-relevance.ts";
 import { listedCondition, seatedCondition } from "./scope.ts";
 import { publicMatchCondition, searchTerms, withSearchCapacity } from "./pool.ts";
 import { sharedSearch } from "../lib/cache.ts";
 import { v1Payload, type V1ItemPayload } from "./publish.ts";
+import { itemUrl } from "./links.ts";
+import { SITE } from "@yuanjian/site";
 
 export interface V1ItemsQuery {
   mode: "selected" | "all";
@@ -15,6 +18,8 @@ export interface V1ItemsQuery {
   window: "24h" | "7d" | "30d" | "all";
   by: "timeline" | "published";
   categories: PublicApiCategoryKey[] | null;
+  /** MCP 行业主题的相关性档；命中内容与 categories 取并集，公开 HTTP 调用不传。 */
+  industryRelevance?: readonly string[] | null;
   q: string | null;
   limit: number;
   cursor: string | null;
@@ -39,8 +44,12 @@ function normalizeCategories(categories: readonly PublicApiCategoryKey[] | null)
   return categories?.length ? [...new Set(categories)].sort() : null;
 }
 
+function normalizeRelevance(relevance: readonly string[] | null | undefined): string[] {
+  return relevance?.length ? [...new Set(relevance)].sort() : [];
+}
+
 export function v1ItemsCacheKey(q: V1ItemsQuery): string {
-  return JSON.stringify([q.mode, q.window, q.by, normalizeCategories(q.categories), q.q, q.limit, q.cursor]);
+  return JSON.stringify([q.mode, q.window, q.by, normalizeCategories(q.categories), normalizeRelevance(q.industryRelevance), q.q, q.limit, q.cursor]);
 }
 
 /** Search callers across HTTP and tools share one read. */
@@ -54,7 +63,8 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
   // all = 不设时间下限；其余窗口从各自起点起算。
   const windowStart = windowMs === null ? null : new Date(now.getTime() - windowMs);
   const categories = normalizeCategories(query.categories);
-  const binding = queryBinding({ m: query.mode, w: query.window, b: query.by, c: categories, q: query.q });
+  const relevance = normalizeRelevance(query.industryRelevance);
+  const binding = queryBinding({ m: query.mode, w: query.window, b: query.by, c: categories, r: relevance, q: query.q });
   // by=timeline is the site's own order: a selected item at its reading-group anchor, anything else at its timeline time.
   const sortCol = query.by === "published" ? sql`coalesce(p.published_at, p.discovered_at)` : query.mode === "selected" ? sql`p.sort_at` : sql`p.timeline_at`;
   let after: { a: number; i: string } | null = null;
@@ -68,10 +78,22 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
   }
   const scope = query.mode === "selected" ? seatedCondition(now) : listedCondition(now);
   const terms = query.q ? searchTerms(query.q) : [];
+  // 行业主题的内容 category 常是 current-affairs/null，不能靠粗颗粒 category 命中；
+  // 与 categories 取并集，既让关务/石化按自己的相关性档拿到内容，也不影响混合主题里的其余方向。
+  const categoryFilter = (() => {
+    const keys = publicCategoryKeys(categories);
+    return keys.length ? sql`p.category IN ${sql(keys)}` : null;
+  })();
+  const relevanceFilter = relevance.length
+    ? sql`(${relevance.map((name) => industryProfileCondition(name)).reduce((left, right) => sql`${left} OR ${right}`)})`
+    : null;
+  const topicFilter = relevanceFilter
+    ? categoryFilter ? sql`AND (${categoryFilter} OR ${relevanceFilter})` : sql`AND ${relevanceFilter}`
+    : categoryFilter ? sql`AND ${categoryFilter}` : sql``;
 
   const run = (db: Db) => db<(ApiItemRow & { sort_at: Date })[]>`
     SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
-    WHERE ${scope} ${publicCategoriesCondition(categories)} ${publicMatchCondition(terms)}
+    WHERE ${scope} ${topicFilter} ${publicMatchCondition(terms)}
       AND ${sortCol} <= ${now} ${windowStart ? sql`AND ${sortCol} >= ${windowStart}` : sql``}
       ${after ? sql`AND (${sortCol}, p.article_id) < (${new Date(after.a)}, ${after.i})` : sql``}
     ORDER BY ${sortCol} DESC, p.article_id DESC
@@ -100,7 +122,7 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
 
 export class SnapshotRequiredError extends Error {}
 
-const SYNC_PREFIX = "ax1"; // any other watermark answers 409
+const SYNC_PREFIX = "ax2"; // signed; any older or edited watermark answers 409
 
 const isWatermark = (value: number) => Number.isSafeInteger(value) && value >= 0;
 
@@ -130,6 +152,26 @@ function minimalOf(item: V1ItemPayload) {
   };
 }
 
+/** Rebuild the public shape and site-owned links when old ledger rows outlive a deployment URL. */
+function publicLedgerItem(item: V1ItemPayload): V1ItemPayload {
+  const yuanjian = itemUrl(item.id);
+  return {
+    id: item.id,
+    title: item.title,
+    originalTitle: item.originalTitle,
+    summary: item.summary,
+    source: { name: item.source.name },
+    links: { yuanjian, original: item.links.original },
+    publishedAt: item.publishedAt,
+    discoveredAt: item.discoveredAt,
+    category: item.category,
+    score: item.score,
+    selected: item.selected,
+    reason: item.reason,
+    attribution: { name: SITE.name, url: yuanjian },
+  };
+}
+
 // Drop unused wide fields before crossing the database connection; minimalOf remains the output
 // whitelist, preserving its omission of absent keys and all existing null values.
 function ledgerPayload(minimal: boolean, payload = sql`payload`) {
@@ -153,7 +195,7 @@ export async function selectedSnapshot(q: SnapshotQuery, now = new Date()) {
     // this snapshot: the client starts it over (409 snapshot_required).
     let p: { k: string; e: string; w: number; f: string; a: string; t: string };
     try {
-      p = decodeCursor(SYNC_PREFIX, q.page);
+      p = decodeSignedCursor(SYNC_PREFIX, q.page);
     } catch {
       throw new SnapshotRequiredError("unreadable snapshot page token");
     }
@@ -195,11 +237,14 @@ export async function selectedSnapshot(q: SnapshotQuery, now = new Date()) {
     schemaVersion: 1 as const,
     asOf,
     fields,
-    cursor: encodeCursor(SYNC_PREFIX, { k: "sync", e: epoch, w, f: fields }),
+    cursor: encodeSignedCursor(SYNC_PREFIX, { k: "sync", e: epoch, w, f: fields }),
     count: page.length,
     hasMore,
-    nextPage: hasMore && last ? encodeCursor(SYNC_PREFIX, { k: "page", e: epoch, w, f: fields, a: last.article_id, t: asOf }) : null,
-    items: page.map((r) => (fields === "minimal" ? minimalOf(r.payload) : r.payload)),
+    nextPage: hasMore && last ? encodeSignedCursor(SYNC_PREFIX, { k: "page", e: epoch, w, f: fields, a: last.article_id, t: asOf }) : null,
+    items: page.map((r) => {
+      const item = publicLedgerItem(r.payload);
+      return fields === "minimal" ? minimalOf(item) : item;
+    }),
   };
 }
 
@@ -207,7 +252,7 @@ export async function selectedChanges(q: { cursor: string; limit: number }, now 
   const epoch = await ledgerEpoch();
   let c: { k: string; e: string; w: number; f: "default" | "minimal" };
   try {
-    c = decodeCursor(SYNC_PREFIX, q.cursor);
+    c = decodeSignedCursor(SYNC_PREFIX, q.cursor);
   } catch {
     throw new SnapshotRequiredError("unknown watermark");
   }
@@ -230,13 +275,16 @@ export async function selectedChanges(q: { cursor: string; limit: number }, now 
   return {
     schemaVersion: 1 as const,
     fields: c.f,
-    cursor: encodeCursor(SYNC_PREFIX, { k: "sync", e: epoch, w: nextW, f: c.f }),
+    cursor: encodeSignedCursor(SYNC_PREFIX, { k: "sync", e: epoch, w: nextW, f: c.f }),
     count: page.length,
     hasMore,
     changes: page.map((r) =>
       r.op === "remove"
         ? { op: "remove" as const, changedAt: r.changed_at.toISOString(), id: r.article_id }
-        : { op: "upsert" as const, changedAt: r.changed_at.toISOString(), item: c.f === "minimal" ? minimalOf(r.payload!) : r.payload! },
+        : (() => {
+          const item = publicLedgerItem(r.payload!);
+          return { op: "upsert" as const, changedAt: r.changed_at.toISOString(), item: c.f === "minimal" ? minimalOf(item) : item };
+        })(),
     ),
   };
 }

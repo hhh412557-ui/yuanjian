@@ -1,9 +1,12 @@
 import type { PublicApiCategoryKey } from "@yuanjian/contracts/taxonomy";
 import { feedCategoryLabel } from "@yuanjian/contracts/taxonomy";
+import { TRIAL_THEME_COPY } from "@yuanjian/contracts/trial-profile";
 import type { CallerProfile } from "./mcp-profile.ts";
 
 export interface ResolvedScope {
   categories: PublicApiCategoryKey[] | null;
+  /** 行业主题的相关性档；与 categories 是「或」，各自命中各自的内容。 */
+  industryRelevance: string[];
   scope: "profile" | "all";
   applied: boolean;
 }
@@ -13,6 +16,7 @@ export interface ProfileAnswerContext {
   scope: "profile" | "all";
   themes: string[];
   categories: PublicApiCategoryKey[];
+  industryRelevance: string[];
   relaxed: boolean;
   matched: number;
   supplemented: number;
@@ -22,15 +26,23 @@ export function resolveScope(
   args: { category?: PublicApiCategoryKey | null; scope?: "profile" | "all" },
   profile: CallerProfile | null,
 ): ResolvedScope {
-  if (args.category) return { categories: [args.category], scope: "all", applied: false };
-  if (args.scope === "all") return { categories: null, scope: "all", applied: false };
-  if (profile?.categories.length) return { categories: [...profile.categories], scope: "profile", applied: true };
-  return { categories: null, scope: "all", applied: false };
+  if (args.category) return { categories: [args.category], industryRelevance: [], scope: "all", applied: false };
+  if (args.scope === "all") return { categories: null, industryRelevance: [], scope: "all", applied: false };
+  if (profile?.categories.length || profile?.industryRelevance.length) return {
+    categories: [...(profile?.categories ?? [])],
+    industryRelevance: [...(profile?.industryRelevance ?? [])],
+    scope: "profile",
+    applied: true,
+  };
+  return { categories: null, industryRelevance: [], scope: "all", applied: false };
 }
 
 export function profileAnswerLine(context: ProfileAnswerContext): string[] {
   if (!context.applied) return [];
-  const labels = context.categories.map(feedCategoryLabel);
+  const labels = [
+    ...context.categories.map(feedCategoryLabel),
+    ...context.industryRelevance.map((relevance) => TRIAL_THEME_COPY.find((theme) => theme.relevance === relevance)?.name ?? relevance),
+  ];
   return [
     `> 已按你的关注方向（${labels.join("、")}）定制；命中 ${context.matched} 条。`,
     ...(context.relaxed ? [`> 你的关注方向今天只有 ${context.matched} 条，已附带其他重要动态 ${context.supplemented} 条。`] : []),

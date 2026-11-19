@@ -11,8 +11,31 @@ export function articleUtcOffset(config: SourceRow["config"]): string | undefine
  */
 const EXPLICIT_ZONE = /\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[AP]M\s*)?(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC?|[EMP][SD]T|CDT)\b/i;
 
-function calendarDay(y: string | number, mo: string | number, d: string | number): boolean {
-  const date = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
+/**
+ * Russian month names as official releases print them, genitive for a date ("16 ноября 2026") and nominative
+ * in a heading. Stems are matched in order, so "март" wins over the shorter "ма" of "мая"/"май".
+ */
+const MONTH_STEMS: [string, number][] = [
+  ["январ", 1], ["феврал", 2], ["март", 3], ["апрел", 4], ["июн", 6], ["июл", 7],
+  ["август", 8], ["сентябр", 9], ["октябр", 10], ["ноябр", 11], ["декабр", 12],
+  ["мая", 5], ["май", 5],
+];
+
+/**
+ * Thai month names as Thai government pages print them ("17 พฤศจิกายน 2569"), full names first and the
+ * dotted abbreviations after, so "มกราคม" is never read through "ม.ค.". The year is the Buddhist era,
+ * 543 ahead of the Gregorian one the rest of the pipeline stores.
+ */
+const THAI_MONTHS: [string, number][] = [
+  ["มกราคม", 1], ["กุมภาพันธ์", 2], ["มีนาคม", 3], ["เมษายน", 4], ["พฤษภาคม", 5], ["มิถุนายน", 6],
+  ["กรกฎาคม", 7], ["สิงหาคม", 8], ["กันยายน", 9], ["ตุลาคม", 10], ["พฤศจิกายน", 11], ["ธันวาคม", 12],
+  ["ม.ค.", 1], ["ก.พ.", 2], ["มี.ค.", 3], ["เม.ย.", 4], ["พ.ค.", 5], ["มิ.ย.", 6],
+  ["ก.ค.", 7], ["ส.ค.", 8], ["ก.ย.", 9], ["ต.ค.", 10], ["พ.ย.", 11], ["ธ.ค.", 12],
+];
+const THAI_ERA_OFFSET = 543;
+
+
+function calendarDay(y: string | number, mo: string | number, d: string | number): boolean {  const date = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
   return date.getUTCFullYear() === Number(y) && date.getUTCMonth() === Number(mo) - 1 && date.getUTCDate() === Number(d);
 }
 
@@ -36,6 +59,28 @@ export function parseLooseDate(value: string | null | undefined, utcOffset = "+0
   // several CMSs print it that way, and no year-month-day pattern matches it as it stands.
   const splitDay = /^(\d{1,2})\s+(\d{4})[-/.年](\d{1,2})$/.exec(v);
   if (splitDay && calendarDay(splitDay[2]!, splitDay[3]!, splitDay[1]!)) return atOffset(splitDay[2]!, splitDay[3]!, splitDay[1]!, "00", "00", "00", utcOffset);
+  // Serbian customs prints "10. 11. 2026." — day and month separated by a dot and a space.
+  const dottedDayFirst = /^(\d{1,2})\.\s?(\d{1,2})\.\s?(20\d{2})\.?$/.exec(v);
+  if (dottedDayFirst && calendarDay(dottedDayFirst[3]!, dottedDayFirst[2]!, dottedDayFirst[1]!)) {
+    return atOffset(dottedDayFirst[3]!, dottedDayFirst[2]!, dottedDayFirst[1]!, "00", "00", "00", utcOffset);
+  }
+  // Cyrillic month names spell the day before the month ("16 ноября 2026"): the EEC news list dates its rows so.
+  const cyrillic = /^(\d{1,2})\s+([\u0400-\u04FF]+)\s+(\d{4})$/.exec(v);
+  if (cyrillic) {
+    const stem = MONTH_STEMS.find(([s]) => cyrillic[2]!.toLowerCase().startsWith(s));
+    if (!stem || !calendarDay(cyrillic[3]!, stem[1], cyrillic[1]!)) return null;
+    return atOffset(cyrillic[3]!, stem[1], cyrillic[1]!, "00", "00", "00", utcOffset);
+  }
+  // Thai pages spell the day before the month in Thai script and print the Buddhist era year
+  // ("17 พฤศจิกายน 2569" is 2026-11-17); the row is otherwise plain day-month-year.
+  const thai = /^(?:วันที่\s*)?(\d{1,2})\s+([\u0E00-\u0E7F][\u0E00-\u0E7F.]*)\s+(\d{4})$/.exec(v);
+  if (thai) {
+    const stem = THAI_MONTHS.find(([s]) => thai[2]!.startsWith(s));
+    if (!stem) return null;
+    const year = Number(thai[3]!) - THAI_ERA_OFFSET;
+    if (!calendarDay(year, stem[1], thai[1]!)) return null;
+    return atOffset(year, stem[1], thai[1]!, "00", "00", "00", utcOffset);
+  }
   const numeric = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:(?:T|\s*)(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(v);
   if (numeric && !calendarDay(numeric[1]!, numeric[2]!, numeric[3]!)) return null;
   const english = /\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?[,]?\s+(\d{4})\b/i.exec(v)

@@ -20,9 +20,9 @@ import { buildMaterial, firstImagePart, loadAnalyzeInput, type AnalyzeInputArtic
 import { pageFetchable } from "../content/extract.ts";
 import { shutdownSignal } from "../jobs/queue.ts";
 import {
-  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
+  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, buildTitleOnlyPrompt, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
   needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
-  type IdentityGuard,
+  type IdentityGuard, type TranslateInput,
 } from "./writing.ts";
 import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
 import { promptText, promptVersion } from "./prompts.ts";
@@ -34,7 +34,7 @@ export const PROMPT_VERSIONS = {
   prefilter: promptVersion("prefilter"),
   score: promptVersion("selection-score"),
   understand: promptVersion("understand"),
-  summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "identity-context"),
+  summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "summarize-title-only", "identity-context"),
   structure: promptVersion("structure"),
 } as const;
 /** Every step's prompt, as stored on each judgement. */
@@ -378,7 +378,15 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
   const plain = { reasonZh: null, receiptIds: [] as number[], reused: true };
   // A short post already in Chinese is its own copy, and too little text is not written up from a title.
   if (short && !needsShortTweetTranslation(main)) return { kind: "verbatim", model: null, titleZh: main, summaryZh: main, ...plain };
-  if (!short && t.text.trim().length < 20) return { kind: "none", model: null, titleZh: looksZh(t.title) ? t.title : "", summaryZh: "", ...plain };
+  // A listing that carries a title and nothing else (a customs notice whose link is the PDF): a Chinese
+  // title is its own copy; a foreign one is translated, title only. Writing a summary from the title is
+  // what summarize-article-empty forbids, so the summary is the translated title itself.
+  if (!short && t.text.trim().length < 20) {
+    const titleOnly = collapseWhitespace(t.title);
+    if (!titleOnly) return { kind: "none", model: null, titleZh: "", summaryZh: "", ...plain };
+    if (looksZh(titleOnly)) return { kind: "verbatim", model: null, titleZh: titleOnly, summaryZh: titleOnly, ...plain };
+    return runTitleOnly(a, t, opts);
+  }
   const model = await modelFor("summarize");
   checkAnalysisRunning();
   const res = await chatJson({
@@ -403,6 +411,36 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
       : { titleZh: p.titleZh || (looksZh(t.title) ? t.title : ""), summaryZh: p.summaryZh };
   const copy = finalizeCopy(t, draft);
   return { kind: "summarize", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: null, identityGuard: copy.identityGuard, receiptIds: [res.receiptId], reused: res.reused };
+}
+
+/**
+ * The title-only route: one call that translates the title, no summary of its own. The translated title
+ * becomes the summary, so the reader-facing gate accepts it without the pack ever inventing body text.
+ * A model that answers with nothing (or with the original language) leaves the article unwritten.
+ */
+async function runTitleOnly(a: AnalyzeInputArticle, t: TranslateInput, opts: StepOpts): Promise<NonNullable<AnalysisRun["writing"]>> {
+  const model = await modelFor("summarize");
+  checkAnalysisRunning();
+  const res = await chatJson({
+    model,
+    purpose: "summarize_article",
+    subject: subjectOf(a),
+    promptVersion: PROMPT_VERSIONS.summarize,
+    system: "",
+    user: buildTitleOnlyPrompt(t),
+    schema: SummarizeSchema,
+    json: false,
+    parse: parseTranslateOutput,
+    temperature: 0.2,
+    maxTokens: 512,
+    attemptTag: tagged(opts.attemptTag, "summarize"),
+  });
+  const translated = collapseWhitespace(res.data.titleZh ?? "");
+  const copy = translated && looksZh(translated) ? finalizeCopy(t, { titleZh: translated, summaryZh: translated }) : null;
+  if (!copy?.titleZh) {
+    return { kind: "none", model: res.model, titleZh: "", summaryZh: "", reasonZh: null, identityGuard: copy?.identityGuard, receiptIds: [res.receiptId], reused: res.reused };
+  }
+  return { kind: "verbatim", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh || copy.titleZh, reasonZh: null, identityGuard: copy.identityGuard, receiptIds: [res.receiptId], reused: res.reused };
 }
 
 /** Runs the steps on the material as it is (or reuses their receipts) without writing business results. */

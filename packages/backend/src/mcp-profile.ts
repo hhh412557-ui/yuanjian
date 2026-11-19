@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { TRIAL_SURVEY_CADENCES, TRIAL_SURVEY_DEPTHS, TRIAL_SURVEY_FOCUS, TRIAL_SURVEY_GOALS, type TrialSurveyAnswers, type TrialSurveyCadenceId, type TrialSurveyDepthId, type TrialSurveyGoalId } from "@yuanjian/contracts/trial-profile";
+import { TRIAL_SURVEY_CADENCES, TRIAL_SURVEY_DEPTHS, TRIAL_SURVEY_FOCUS, TRIAL_SURVEY_GOALS, trialTheme, type TrialSurveyAnswers, type TrialSurveyCadenceId, type TrialSurveyDepthId, type TrialSurveyGoalId } from "@yuanjian/contracts/trial-profile";
 import { TRIAL_THEME_IDS, TRIAL_THEME_TO_CATEGORY, type TrialThemeId } from "@yuanjian/contracts/trial-themes";
 import { PUBLIC_API_CATEGORY_KEYS, type PublicApiCategoryKey } from "@yuanjian/contracts/taxonomy";
 import type { McpTokenConfig } from "./config.ts";
@@ -74,6 +74,8 @@ export interface CallerProfile {
   label: string;
   themes: string[];
   categories: PublicApiCategoryKey[];
+  /** 行业主题的相关性档（customs-compliance / petrochemical）。取数按档逐条筛，不经 category。 */
+  industryRelevance: string[];
   cadence: TrialSurveyCadenceId | null;
   depth: TrialSurveyDepthId | null;
   goal: TrialSurveyGoalId[];
@@ -158,9 +160,24 @@ export function categoriesForThemes(themes: readonly string[]): PublicApiCategor
   // 通配时不返回任何类别：resolveScope 见到空类别就按 scope="all" 处理，结果集与无限制调用一致。
   if (themes.includes(WILDCARD_THEME)) return [];
   const publicCategories = new Set<string>(PUBLIC_API_CATEGORY_KEYS);
-  return [...new Set(themes.flatMap((theme) => THEME_SET.has(theme)
-    ? [TRIAL_THEME_TO_CATEGORY[theme as TrialThemeId]]
-    : publicCategories.has(theme) ? [theme as PublicApiCategoryKey] : []))];
+  return [...new Set(themes.flatMap((theme) => {
+    // 行业主题按相关性档在信源与标题上逐条筛。它们的 category 常是 current-affairs/null，
+    // 若映射到 industry 这类粗颗粒类别，AI 产业新闻会串进关务结果。
+    if (relevanceForThemes([theme]).length) return [];
+    return THEME_SET.has(theme)
+      ? [TRIAL_THEME_TO_CATEGORY[theme as TrialThemeId]]
+      : publicCategories.has(theme) ? [theme as PublicApiCategoryKey] : [];
+  }))];
+}
+
+/** 行业主题对应的相关性档名，交给取数层复用专题页/试读页同一套判定。 */
+export function relevanceForThemes(themes: readonly string[]): string[] {
+  if (themes.includes(WILDCARD_THEME)) return [];
+  return [...new Set(themes.flatMap((theme) => {
+    if (!THEME_SET.has(theme)) return [];
+    const relevance = trialTheme(theme)?.relevance;
+    return relevance ? [relevance] : [];
+  }))];
 }
 
 export function callerProfileFromToken(caller: McpTokenConfig): CallerProfile {
@@ -170,6 +187,7 @@ export function callerProfileFromToken(caller: McpTokenConfig): CallerProfile {
     // 通配 token 对外不暴露 "*"，避免调用方以为自己被限定在一个叫 "*" 的主题里。
     themes: wildcard ? [] : [...caller.themes],
     categories: categoriesForThemes(caller.themes),
+    industryRelevance: relevanceForThemes(caller.themes),
     cadence: null,
     depth: null,
     goal: [],
@@ -184,6 +202,7 @@ export function callerProfileFromDb(profile: McpProfile): CallerProfile {
     label: profile.label,
     themes: [...profile.themes],
     categories: [...profile.categories],
+    industryRelevance: relevanceForThemes(profile.themes),
     cadence: profile.survey.cadence,
     depth: profile.survey.depth,
     goal: profile.survey.goal,

@@ -19,3 +19,7 @@ apps/web/.react-router/
 # Font package unpacked to regenerate the report nameplates (docs/customize.md)
 package/
 fontsource-noto-sans-sc-*.tgz
+
+# Local-only compose override (SITE_URL for the dev box, EGRESS_PROXY_URL to the local proxy).
+# It must never reach production: a public SITE_URL and a proxy URL are machine-specific.
+docker-compose.override.yml

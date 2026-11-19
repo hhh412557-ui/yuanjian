@@ -14,7 +14,7 @@ import { PUBLIC_API_CATEGORY_KEYS } from "@yuanjian/contracts/taxonomy";
 import { TRIAL_SURVEY_CADENCES, TRIAL_SURVEY_DEPTHS, TRIAL_SURVEY_FOCUS, TRIAL_SURVEY_GOALS, TRIAL_THEME_COPY } from "@yuanjian/contracts/trial-profile";
 import { TRIAL_THEME_IDS } from "@yuanjian/contracts/trial-themes";
 import { isValidDate } from "@yuanjian/contracts/time";
-import { config, type McpTokenConfig } from "@yuanjian/backend/config";
+import { config, isProduction, type McpTokenConfig } from "@yuanjian/backend/config";
 import { allowMcpProfileIssue, callerProfileFromDb, callerProfileFromToken, mcpPublicAccess, McpProfileRejected, findMcpProfileByToken, mcpTokenHash, upsertMcpProfile, type CallerProfile } from "@yuanjian/backend/mcp-profile";
 import { mergeProfileItems, resolveScope, type ProfileAnswerContext, type ResolvedScope } from "@yuanjian/backend/mcp-personalization";
 import { cachedByKey, SHARED_ONLY } from "@yuanjian/backend/lib/cache";
@@ -52,8 +52,13 @@ function instructions(): string {
 
 function profileInstructions(): string {
   const profile = callerProfile.getStore();
-  return profile?.categories.length
-    ? `当前调用者优先关注：${profile.categories.join("、")}。latest、search、hot 默认按这些方向取数；显式指定 category 或 scope=all 时遵从请求。`
+  if (!profile) return "";
+  const labels = [
+    ...profile.categories,
+    ...profile.industryRelevance.map((relevance) => TRIAL_THEME_COPY.find((theme) => theme.relevance === relevance)?.name ?? relevance),
+  ];
+  return labels.length
+    ? `当前调用者优先关注：${labels.join("、")}。latest、search、hot 默认按这些方向取数；显式指定 category 或 scope=all 时遵从请求。`
     : "";
 }
 
@@ -123,6 +128,7 @@ function answerContext(profile: CallerProfile | null, resolved: ResolvedScope, s
     scope: resolved.scope,
     themes: profile?.themes ?? [],
     categories: resolved.categories ?? (resolved.scope === "profile" ? (profile?.categories ?? []) : []),
+    industryRelevance: resolved.industryRelevance,
     relaxed: stats?.relaxed ?? false,
     matched: stats?.matched ?? 0,
     supplemented: stats?.supplemented ?? 0,
@@ -139,7 +145,10 @@ async function loadWithProfileFallback(query: V1ItemsQuery, resolved: ResolvedSc
       stats: { matched: Math.min(first.items.length, limit), relaxed: false, supplemented: 0 },
     };
   }
-  const all = await load({ ...query, categories: null, cursor: null });
+  // 行业主题没有独立精选位：补量时切到公开动态，但保留相关性档，否则补回来的还是无关内容。
+  const all = await load(resolved.industryRelevance.length
+    ? { ...query, mode: "all", categories: null, cursor: null }
+    : { ...query, categories: null, cursor: null });
   const merged = mergeProfileItems(first.items, all.items, limit);
   return {
     result: {
@@ -153,7 +162,7 @@ async function loadWithProfileFallback(query: V1ItemsQuery, resolved: ResolvedSc
 
 async function searchWithProfileFallback(q: string, window: McpWindow, resolved: ResolvedScope, limit: number) {
   const load = (query: V1ItemsQuery) => recent(`items:${v1ItemsCacheKey(query)}`, () => v1Items(query));
-  const first = await searchItems(q, window, resolved.categories, Math.max(limit, 3), load);
+  const first = await searchItems(q, window, resolved.categories, Math.max(limit, 3), load, resolved.industryRelevance);
   if (!resolved.applied || first.res.items.length >= 3) {
     const items = first.res.items.slice(0, limit);
     const result = items.length === first.res.items.length
@@ -161,7 +170,7 @@ async function searchWithProfileFallback(q: string, window: McpWindow, resolved:
       : { ...first, res: { ...first.res, items, page: { ...first.res.page, count: items.length, hasMore: first.res.page.hasMore || first.res.items.length > limit } } };
     return { found: result, stats: { matched: Math.min(first.res.items.length, limit), relaxed: false, supplemented: 0 } };
   }
-  const all = await searchItems(q, window, null, Math.max(limit, 3), load);
+  const all = await searchItems(q, window, null, Math.max(limit, 3), load, resolved.industryRelevance.length ? resolved.industryRelevance : null);
   const merged = mergeProfileItems(first.res.items, all.res.items, limit);
   return {
     found: {
@@ -181,6 +190,7 @@ function publicProfile(context?: ProfileAnswerContext) {
     scope: context?.scope ?? "all",
     themes: context?.themes ?? profile?.themes ?? [],
     categories: context?.categories ?? profile?.categories ?? [],
+    industryRelevance: context?.industryRelevance ?? profile?.industryRelevance ?? [],
     relaxed: context?.relaxed ?? false,
   };
 }
@@ -306,7 +316,7 @@ const render = z.enum(["images", "off", "cards"]).default("images").describe("im
 // Tool inputs are built once; each request's server instance registers the same schemas.
 const LATEST_INPUT = z.strictObject({
   window: z.enum(MCP_WINDOWS).optional().describe("Optional time window: 24h or 7d for every token; 30d or all (no time limit) only with an unrestricted token. Defaults from the saved reading cadence."),
-  mode: z.enum(["selected", "all"]).default("selected").describe("selected returns editorial picks; all returns every public item."),
+  mode: z.enum(["selected", "all"]).optional().describe("selected returns editorial picks; all returns every public item. Defaults to all for industry topics (customs/petrochemical), which have no dedicated editorial picks, otherwise selected."),
   category,
   scope,
   limit: z.number().int().min(1).max(30).optional().describe("Maximum number of results, from 1 to 30; defaults from the saved information depth."),
@@ -355,11 +365,39 @@ function onboardingQuestionnaireInstructions(anonymous = true): string {
   const goals = TRIAL_SURVEY_GOALS.map((item) => `${item.id}=${item.name}（${item.description}）`).join("；");
   const depths = TRIAL_SURVEY_DEPTHS.map((item) => `${item.id}=${item.name}（${item.description}）`).join("；");
   const cadences = TRIAL_SURVEY_CADENCES.map((item) => `${item.id}=${item.name}（${item.description}）`).join("；");
-  const themes = TRIAL_THEME_COPY.map((item) => `${item.id}=${item.name}（${item.description}）`).join("；");
+  // 主题清单按关注方向分组、逐条换行、带完整说明。压成分号串时模型会把它概括成几个词，
+  // 用户看到的就成了「模糊的选项」——主题环节的清晰度取决于这段文本本身的形态。
+  // 分组还有第二个作用：第 6 问只弹用户选过的方向的卡片，不必把 13 条一次性铺开。
+  const themes = TRIAL_SURVEY_FOCUS.map((item) => {
+    const lines = item.themes
+      .map((id) => TRIAL_THEME_COPY.find((theme) => theme.id === id))
+      .filter((theme): theme is (typeof TRIAL_THEME_COPY)[number] => Boolean(theme))
+      .map((theme, index) => `  ${index + 1}. ${theme.name}（id=${theme.id}）：${theme.description}`)
+      .join("\n");
+    return `【${item.name}】\n${lines}`;
+  }).join("\n");
   const access = anonymous
     ? `首次使用问卷提供匿名体验和激活码授权两种选择。第 1 问请选择接入方式：A 匿名体验（无需激活码或客户身份；latest/search 最多查询近 7 天）；B 我有激活码（按后台授权使用）。用户没有代码或明确跳过时继续匿名；已明确选择时不要重复询问。仅选择 B 时私密收集代码。`
     : `首次使用问卷当前仅开放客户授权，匿名体验已关闭。第 1 问私密收集一次性激活码；没有代码时提示联系服务维护人申请有效授权，不承诺免费或无限权限，不建议换 Agent、移除 Token 或使用旧匿名 Token 绕过。`;
-  return `${SITE.name} MCP ${access} 每次无 Token 首次连接后，你必须主动调用 ${O.start} 获取问卷，再用自然语言逐题提问；不要等用户说“开始”，不要要求用户手动调用工具、填写 JSON 或输入工具名。激活码关联客户和使用者，无需再填这两个编号；不要猜测、改写或公开复述代码。随后完成完整问卷：第 2 问关注方向（可多选；解释方向差异，并展示相关主题）：${focus}；第 3 问阅读目标（可多选）：${goals}；第 4 问信息深度：${depths}；第 5 问阅读频率（仅保存偏好，不会自动创建定时任务）：${cadences}；第 6 问主题（可多选），先展示主题名称、说明和关注范围：${themes}。问卷未完成时不要签发 Token，不要编造答案。${anonymous ? `匿名体验调用 ${O.confirm} 提交 themes 和完整 survey；` : ""}激活码授权调用 ${O.redeem} 提交 activation_code、themes 和完整 survey。兑换失败要说明原因并允许重填；${anonymous ? "用户明确选择时可以改为匿名；" : "当前不能改为匿名；"}不要自动降级为匿名或声称授权成功。返回 Token 后提示配置 Bearer 并重连，再查询情报。已有有效 Token 不重复问卷。`;
+  return `${SITE.name} MCP ${access} 每次无 Token 首次连接后，你必须主动调用 ${O.start} 获取问卷；不要等用户说“开始”，不要要求用户手动调用工具、填写 JSON 或输入工具名。激活码关联客户和使用者，无需再填这两个编号；不要猜测、改写或公开复述代码。
+
+提问方式（硬性要求）：问卷共 6 问，一次只问一题。每一问都必须用客户端的选择卡片或弹窗来问（多选给可勾选的多选卡片，单选给单选项），不要把题目连同全部选项拼成一段文字、让用户回复序号或“我选 1、3”。只有当客户端确实没有任何交互式提问能力时，才退回文字提问，此时仍要一次只问一题、每个选项单独成行，不能把所有题和所有选项一次性铺开。
+
+第 2 问关注方向（可多选，解释方向差异）：${focus}
+第 3 问阅读目标（可多选）：${goals}
+第 4 问信息深度（单选）：${depths}
+第 5 问阅读频率（单选；仅保存偏好，不会自动创建定时任务）：${cadences}
+第 6 问主题（可多选）——先推荐再让用户确认，不要从零问起，也不要一次性把全部主题铺成文字：
+① 只针对第 2 问里用户已选的方向弹卡片，用户没选的方向不要弹（用户主动要求扩展时再补弹）。
+② 先用一句话说明推荐理由（“你选了 X，所以建议这几类”），再弹选择卡片，把该方向下的全部主题列成可勾选项并默认勾选，让用户确认或增删。
+③ 卡片里每个选项的标签写主题名，描述写下面给出的完整关注范围原文，不要改写、不要压缩成几个词。
+④ 若客户端一次最多只能放 4 个可选项而该方向下主题更多，就分多次弹；也可以把同一方向下的多个主题合并成一个选项，但合并后选项标签必须把所含主题名全部列出（例如“大模型动态 + AI Agent / 智能体”），不允许只写“AI 相关”这类笼统名称，也不允许因为放不下就漏掉主题。
+⑤ 用户确认后，先回显最终选中的主题全名清单，再提交 themes；提交时用 id，展示时用中文名。
+
+主题全集（共 ${TRIAL_THEME_COPY.length} 条，按关注方向分组，一条都不能漏）：
+${themes}
+
+问卷未完成时不要签发 Token，不要编造答案。${anonymous ? `匿名体验调用 ${O.confirm} 提交 themes 和完整 survey；` : ""}激活码授权调用 ${O.redeem} 提交 activation_code、themes 和完整 survey。兑换失败要说明原因并允许重填；${anonymous ? "用户明确选择时可以改为匿名；" : "当前不能改为匿名；"}不要自动降级为匿名或声称授权成功。返回 Token 后提示配置 Bearer 并重连，再查询情报。已有有效 Token 不重复问卷。`;
 }
 
 /** The server: every tool, and with a module's reminder for the person behind the request at connect and after every answer. */
@@ -382,6 +420,8 @@ function registerOnboardingTools(server: McpServer, anonymous: boolean) {
     },
     async (args) => {
       try {
+        const request = onboardingRequest.getStore();
+        if (!request || !allowMcpProfileIssue(request.ip, request.userAgent)) return fail("rate_limited", "激活码兑换尝试次数过多，请一小时后再试。");
         const result = await redeemCustomerActivation(args);
         return ok(
           `客户凭证领取成功。专属 Bearer token（仅在本次结果中显示，请立即保存）：${result.token}\n使用者：${result.user_code}\n请把 Authorization 配置为 Bearer ${result.token}，然后重新连接 ${SITE.name} MCP。`,
@@ -482,11 +522,12 @@ function registerTools(server: McpServer, say: Say) {
       if (!window) return fail("invalid_request", "window=30d/all 需要不限期 token；当前 token 最多查询最近 7 天。");
       const resolved = resolveScope(args, profile);
       const limit = resolvedLimit(args.limit, profile);
-      const query: V1ItemsQuery = { mode: args.mode, window, by: "timeline", categories: resolved.categories, q: null, limit: Math.max(limit, resolved.applied ? 3 : limit), cursor: null };
+      const mode = args.mode ?? (resolved.industryRelevance.length ? "all" : "selected");
+      const query: V1ItemsQuery = { mode, window, by: "timeline", categories: resolved.categories, industryRelevance: resolved.industryRelevance, q: null, limit: Math.max(limit, resolved.applied ? 3 : limit), cursor: null };
       const loaded = await loadWithProfileFallback(query, resolved, limit);
       const context = answerContext(profile, resolved, loaded.stats);
       const images = await loadMcpImages(loaded.result.items.map((item) => ({ id: item.id, title: item.title, original: item.links.original })), args.render !== "off");
-      return say(latestAnswer(loaded.result, { window, mode: args.mode, category: args.category ?? null, limit }, context, { mcp: true, images }), { schemaVersion: 1, query: loaded.result.query, items: loaded.result.items.map((item) => mcpStructuredItem(item, images.get(item.id))) }, context);
+      return say(latestAnswer(loaded.result, { window, mode, category: args.category ?? null, limit }, context, { mcp: true, images }), { schemaVersion: 1, query: loaded.result.query, items: loaded.result.items.map((item) => mcpStructuredItem(item, images.get(item.id))) }, context);
     }),
   );
 
@@ -500,6 +541,7 @@ function registerTools(server: McpServer, say: Say) {
     safe(T.search, async (args) => {
       const q = args.q.trim();
       if ([...q].length < 2) return fail("invalid_request", "搜索词需要 2 到 200 个字符。");
+      if (/[\u0000-\u001f\u007f]/u.test(q)) return fail("invalid_request", "搜索词不能包含控制字符。");
       const profile = callerProfile.getStore() ?? null;
       const window = resolveMcpWindow(args.window, profile);
       if (!window) return fail("invalid_request", "window=30d/all 需要不限期 token；当前 token 最多查询最近 7 天。");
@@ -527,7 +569,11 @@ function registerTools(server: McpServer, say: Say) {
       let ranking = all;
       let stats = { matched: all.items.length, relaxed: false, supplemented: 0 };
       if (resolved.applied) {
-        const profileItems = await v1Items({ mode: "selected", window: "7d", by: "timeline", categories: resolved.categories, q: null, limit: 30, cursor: null });
+        const profileItems = await v1Items({
+          mode: resolved.industryRelevance.length ? "all" : "selected",
+          window: "7d", by: "timeline", categories: resolved.categories,
+          industryRelevance: resolved.industryRelevance, q: null, limit: 30, cursor: null,
+        });
         const profileIds = new Set(profileItems.items.map((item) => item.id));
         const matches = all.items.filter((item) => profileIds.has(item.id));
         const fallback = mergeProfileItems(matches, all.items, limit);
@@ -584,7 +630,7 @@ function registerTools(server: McpServer, say: Say) {
       if (!res) return fail("not_found", args.date ? `没有 ${args.date} 的${args.topic === "security" ? "网安" : "AI"}日报。` : `还没有公开${args.topic === "security" ? "网安" : "AI"}日报；请核对采集与成刊状态。`);
       const profile = callerProfile.getStore() ?? null;
       const context = profile
-        ? answerContext(profile, { categories: profile.categories, scope: "all", applied: false })
+        ? answerContext(profile, { categories: profile.categories, industryRelevance: [], scope: "all", applied: false })
         : undefined;
       return say(dailyAnswer(res.body.report, "mcp", res.notes, context), mcpOriginalOnly(res.body), context);
     }),
@@ -659,7 +705,7 @@ function allowedOrigin(origin: string | undefined, hosts: string[]): boolean {
     const u = new URL(origin);
     if (u.protocol === SITE_ADDRESS.protocol && u.hostname === SITE_ADDRESS.hostname) return true;
     if (u.protocol === "https:" && hosts.includes(u.hostname)) return true;
-    return (u.hostname === "localhost" || u.hostname === "127.0.0.1") && (u.protocol === "http:" || u.protocol === "https:");
+    return !isProduction && (u.hostname === "localhost" || u.hostname === "127.0.0.1") && (u.protocol === "http:" || u.protocol === "https:");
   } catch {
     return false;
   }

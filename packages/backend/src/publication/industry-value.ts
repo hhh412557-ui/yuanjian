@@ -25,15 +25,29 @@ const PETROCHEMICAL_KINDS: readonly IndustryKind[] = [
   { label: "行业与原料", base: 62, sources: ["web-ccfa-news", "web-ccfa-notices", "web-ccfa-statistics", "web-cpei-dynamics", "web-cpei-notices", "web-nea-news"] },
 ];
 
-// 浙杭嘉经信政务源 → 「AI 与数字化政策」主题：一类一档，客户要的就是这类可申报的政策。
+// 浙杭嘉经信与全国口径的省市经信、科技部政务源 → 「AI 与数字化政策」主题：一类一档，客户要的就是这类可申报的政策。
 const ZJ_DIGITAL_KINDS: readonly IndustryKind[] = [
-  { label: "AI 与数字化政策", base: 82, sources: ["web-zj-jxt-policy", "web-hangzhou-jxj-policy", "web-jiaxing-jxj-policy"] },
+  { label: "AI 与数字化政策", base: 82, sources: ["web-zj-jxt-policy", "web-hangzhou-jxj-policy", "web-jiaxing-jxj-policy", "web-most-dynamics", "web-ningbo-jxj-policy", "web-jiangsu-gxt-policy", "web-guangdong-gxt-policy", "web-shanghai-sheitc-policy", "web-beijing-jxj-policy", "web-fujian-gxt-policy", "json-gov-policy-bm", "web-jilin-gxt-policy", "web-heilongjiang-gxt-policy", "web-yunnan-gxt-policy"] },
+  // 地方推进动态：不是文件，分量低于政策，但仍是官方口径的一手进度。
+  { label: "AI 与数字化政策", base: 74, sources: ["web-beijing-jxj-dynamics", "web-jilin-gxt-dynamics", "web-heilongjiang-gxt-industry", "web-yunnan-gxt-dynamics"] },
+  // 产业媒体：承担板块的「有量」那一半，基础分低于官方源，避免压过政策文件。
+  { label: "AI 与数字化政策", base: 70, sources: ["rss-ithome"] },
 ];
 
-export const INDUSTRY_KINDS: Record<string, readonly IndustryKind[]> = { petrochemical: PETROCHEMICAL_KINDS, "zj-digital-policy": ZJ_DIGITAL_KINDS };
+// 关务与合规（运输物流客户）：关税与海关口径直接影响报关、清关与合规成本。
+const CUSTOMS_KINDS: readonly IndustryKind[] = [
+  { label: "关务政策", base: 82, sources: ["web-eu-tax-customs-news", "web-cn-gss-tariff", "json-fr-ustr-documents", "json-fr-ofac-documents", "json-fr-bis-documents"] },
+  { label: "关务规则", base: 78, sources: ["web-wco-newsroom", "rss-wto-news"] },
+  { label: "关务法规", base: 76, sources: ["rss-id-kemenkeu-jdih", "json-fr-ita-documents", "json-fr-itc-documents"] },
+  { label: "关务公告", base: 74, sources: ["web-jp-customs-news", "rss-sg-customs-news", "web-sg-iras-newsroom", "web-th-customs-announce", "json-fr-cbp-documents"] },
+  { label: "关务指南", base: 70, sources: ["rss-za-sars-feed"] },
+  { label: "关务动态", base: 70, sources: ["rss-us-cbp-newsroom", "web-th-customs-news", "web-rs-customs-vesti", "web-eec-news"] },
+];
+
+export const INDUSTRY_KINDS: Record<string, readonly IndustryKind[]> = { petrochemical: PETROCHEMICAL_KINDS, "zj-digital-policy": ZJ_DIGITAL_KINDS, "customs-compliance": CUSTOMS_KINDS };
 
 /** 收录门槛：低于它不值得进客户的信息流。活动报道（基础分 − 18）和人事公示（− 32）都落在这一侧。 */
-const INDUSTRY_VALUE_FLOOR: Record<string, number> = { petrochemical: 62, "zj-digital-policy": 70 };
+const INDUSTRY_VALUE_FLOOR: Record<string, number> = { petrochemical: 62, "zj-digital-policy": 70, "customs-compliance": 70 };
 
 export function industryValueFloor(profile: string): number {
   return INDUSTRY_VALUE_FLOOR[profile] ?? 0;

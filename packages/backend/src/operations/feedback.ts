@@ -57,13 +57,32 @@ export interface FeedbackInput {
   userAgent: string;
 }
 
+/**
+ * 反馈里带回来的页面地址只接受 http(s)。
+ *
+ * 这个字段由提交方完全控制，而它会在后台原样渲染成链接。`javascript:` 伪协议一旦入库，
+ * 后台点开就等于在该源下执行陌生脚本（管理员会话）。2026-11-13 收到的 #12 就是用
+ * 「律所下架通知」的壳子把这个字段塞成伪协议脚本，诱导人复制到地址栏回车，所以这里
+ * 只放行 http(s)，其余一律当作没有填。
+ */
+export function safePageUrl(raw: string | null | undefined): string | null {
+  const value = raw?.trim().slice(0, 500);
+  if (!value || /[\u0000-\u0020\u007f]/u.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password && Boolean(url.hostname) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function submitFeedback(input: FeedbackInput): Promise<{ id: number }> {
   const content = input.content.trim();
   if (content.length < 2) throw new FeedbackRejected(400, "invalid_request", "请写下反馈内容。");
   if (content.length > 5000) throw new FeedbackRejected(400, "invalid_request", "反馈内容最多 5000 字。");
   const email = input.email?.trim() || null;
   if (email && (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new FeedbackRejected(400, "invalid_request", "邮箱格式不正确。");
-  const pageUrl = input.pageUrl?.trim().slice(0, 500) || null;
+  const pageUrl = safePageUrl(input.pageUrl);
   const source = feedbackSourceHash(input.ip, input.userAgent);
   // A ban holds under every key the source is known by.
   const keys = [source, ...serverModules().flatMap((m) => m.feedbackKeys?.(input.ip) ?? [])];

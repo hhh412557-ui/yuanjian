@@ -39,7 +39,7 @@ export function MediaGallery({ media, postUrl }: { media: MediaView[]; postUrl: 
               decoding="async"
               alt={m.alt ?? ""}
               loading="lazy"
-              className={`block w-full object-cover transition-transform duration-300 group-hover:scale-[1.015] ${single ? "max-h-[360px]" : "h-full"}`}
+              className={`block w-full transition-transform duration-300 group-hover:scale-[1.015] ${single ? "max-h-[360px] object-contain" : "h-full object-cover"}`}
               style={single && m.width && m.height ? { aspectRatio: `${m.width} / ${m.height}` } : undefined}
             />
           );

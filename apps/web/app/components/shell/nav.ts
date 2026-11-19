@@ -36,8 +36,9 @@ const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
       { to: "/topics/network-security", label: "网络安全", icon: IconShield },
       { to: "/topics/ransomware-intelligence", label: "勒索情报", icon: IconAlert },
       { to: "/topics/threat-intelligence", label: "威胁情报", icon: IconEye },
-      { to: "/topics/zj-digital-policy", label: "AI 与数字化政策", icon: IconSparkles },
+      { to: "/topics/zj-digital-policy", label: "AI 与数字化", icon: IconSparkles },
       { to: "/topics/petrochemical-fiber", label: "石油化工化纤", icon: IconChart },
+      { to: "/topics/customs-compliance", label: "关务与合规", icon: IconDoc },
     ],
   },
   {

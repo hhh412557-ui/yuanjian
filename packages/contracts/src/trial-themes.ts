@@ -14,6 +14,7 @@ export const TRIAL_THEME_IDS = [
   "sec-vendors",
   "sec-policy",
   "petrochemical-fiber",
+  "customs-compliance",
   "sec-research",
 ] as const;
 
@@ -37,5 +38,6 @@ export const TRIAL_THEME_TO_CATEGORY = {
   "sec-vendors": "research",
   "sec-policy": "security-advisory",
   "petrochemical-fiber": "industry",
+  "customs-compliance": "industry",
   "sec-research": "research",
 } as const satisfies Record<TrialThemeId, PublicApiCategoryKey>;

@@ -124,13 +124,18 @@ export function publicCategoryCondition(category: PublicApiCategoryKey | null | 
 }
 
 /** The public API's, RSS's and MCP's filter for several published categories. */
-export function publicCategoriesCondition(categories: readonly PublicApiCategoryKey[] | null | undefined) {
-  if (!categories?.length) return sql``;
+/** Public categories as internal category keys; shared by the AND/OR filtering callers. */
+export function publicCategoryKeys(categories: readonly PublicApiCategoryKey[] | null | undefined): string[] {
+  if (!categories?.length) return [];
   const wanted = new Set(categories);
-  const keys = CATEGORY_KEYS.filter((key) => {
+  return CATEGORY_KEYS.filter((key) => {
     const category = toPublicApiCategory(key);
     return category !== null && wanted.has(category);
   });
+}
+
+export function publicCategoriesCondition(categories: readonly PublicApiCategoryKey[] | null | undefined) {
+  const keys = publicCategoryKeys(categories);
   if (!keys.length) return sql``;
   return sql`AND p.category IN ${sql(keys)}`;
 }
