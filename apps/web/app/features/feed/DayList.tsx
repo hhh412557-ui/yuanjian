@@ -9,7 +9,7 @@ import { markRead, useReadSet } from "../../lib/local-state";
 import { DayHeader, TimelineSlot } from "./Timeline";
 import { FeedItem } from "./FeedItem";
 
-export function DayList({ items, todayCount = null, headerAside, showTopicBadge = false }: { items: FeedItemSummary[]; todayCount?: number | null; headerAside?: React.ReactNode; showTopicBadge?: boolean }) {
+export function DayList({ items, todayCount = null, headerAside, showTopicBadge = false, hideScore = false }: { items: FeedItemSummary[]; todayCount?: number | null; headerAside?: React.ReactNode; showTopicBadge?: boolean; hideScore?: boolean }) {
   const readSet = useReadSet();
   const today = beijingDate(Date.now());
   const days = useMemo(() => {
@@ -30,7 +30,7 @@ export function DayList({ items, todayCount = null, headerAside, showTopicBadge 
           <ol className="lg:pt-1">
             {list.map((it) => (
               <TimelineSlot key={it.id} at={it.timelineAt}>
-                <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags showTopicBadge={showTopicBadge} at={it.timelineAt} />
+                <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags showTopicBadge={showTopicBadge} hideScore={hideScore} at={it.timelineAt} />
               </TimelineSlot>
             ))}
           </ol>

@@ -117,6 +117,11 @@ export const ITEM_COPY = {
   reasonLabel: "推荐理由",
   /** 读者在网页和分享图上看不看得到 AI 评分。只管显示：公开 API 和 MCP 的数据照样带 score，后台照常显示。 */
   showScore: true,
+  /**
+   * 这些主题的列表不显示 AI 评分（主题 slug）。政策公告类内容由官方渠道发布，评分对它没有参考意义，
+   * 显示出来反而像是给官方文件打分。留空表示所有主题都按 showScore 显示。
+   */
+  hideScoreTopics: ["customs-compliance"] as readonly string[],
 };
 
 /** 关于页的一张二维码卡片。 */
