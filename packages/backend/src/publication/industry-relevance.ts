@@ -26,6 +26,11 @@ export interface IndustryProfile {
   core: string;
   /** 与行业无关的消费品/民生主题：行业协会也会转载这类通报，不放进行业板块。 */
   exclude: string;
+  /**
+   * 排除词只看标题。政策类档要开：摘要里出现「欺诈」「罚款」「查获」往往是政策本身的语境
+   * （反欺诈工具延期、行政罚款计息利率、年度查获统计），按摘要排除会把政策原文一起剔掉。
+   */
+  excludeOnTitle?: boolean;
 }
 
 // 石油化工化纤：上游炼化与原料（乙烯、丙烯、芳烃、PTA）、中游聚合（聚酯、切片）、
@@ -59,8 +64,19 @@ const MEDIA_EXCLUDE = "(手机|笔记本|平板|耳机|手表|手环|显示器|�
 // 关务与合规（运输物流客户）：三个官方栏目都混有非关务新闻，必须按标题过滤，不能整源放行。
 // 日文标题补齐税関、関税、通関、貨物与 NACCS 等词；英文侧覆盖 CBP 新闻里的 trade、shipment 与 WRO。
 const CUSTOMS_CORE = "(customs|tariff|duty|duties|import|export|clearance|excise|VAT|GST|origin|classification|AEO|border|quota|anti-dumping|safeguard|e-commerce|consignment|cargo|transit|bonded|trade|shipment|forced labor|withhold release order|WRO|counterfeit|关务|关税|海关|进出口|报关|清关|原产地|归类|反倾销|保税|跨境电商|税関|関税|輸入|輸出|通関|原産地|貨物|事後調査|特殊関税|NACCS|bea masuk|cukai|kepabeanan|pabean|tarif|impor|ekspor|таможен|пошлин|тариф|импорт|экспорт|сертификат|декларирован)";
-// 外事礼节、人事与招聘：海关官网也会发接待、视察、吊唁、招聘，这些不含决策信息。
-const CUSTOMS_EXCLUDE = "(wreath|merit-making|religious|auspicious|anniversary ceremony|retirement|obituary|vacancy|recruitment|job opening|webinar|sports day|football|music|festival greeting|採用|募集|説明会|人事|式典)";
+// 外事礼节、人事与招聘、系统运维、执法个案与企业的资质开业：海关官网这几类内容都不含决策信息。
+// 客户要的是政策与规则，所以整段剔除。注意 excludeOnTitle 让它只匹配标题：摘要里的「欺诈」「罚款」
+// 「查获」常常是政策本身的语境（反欺诈工具延期、行政罚款计息利率），按摘要排除会误杀。
+const CUSTOMS_EXCLUDE = "("
+  // 外事礼节、人事与招聘
+  + "wreath|merit-making|religious|auspicious|anniversary ceremony|retirement|obituary|vacancy|recruitment|job opening|webinar|sports day|football|music|festival greeting|採用|募集|説明会|人事|式典"
+  // 系统停机与故障：临时运维公告，不是规则
+  + "|停机|故障|服务中断|无法接收|系统维护"
+  // 执法个案：查获、扣押、逮捕、判决、突袭都是个案处置，只有通报价值
+  + "|查获|扣押|缴获|被捕|判刑|监禁|定罪|判处|逮捕|起诉|突袭|洗钱|被罚款|执法行动"
+  // 企业个案：免税区开业、资质认可与续期、行政收据，是企业自己的事，不是政策
+  + "|开始运营|正式开放|获认可为|获准|收款收据|资格续期|资格复核|资格临时中止"
+  + ")";
 // 泰国海关署「新闻」栏目近九成是本署外事往来（会见代表团、出席晚宴、主持开幕式），标题里几乎必带
 // Customs Department 这个机构名，所以不能套 CUSTOMS_CORE（它含 customs 一词，等于不过滤），
 // 改用只看实质动作的窄口径：公告、豁免、税则、管制、查获、协定与原产地。
@@ -126,6 +142,7 @@ export const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
     }],
     core: CUSTOMS_CORE,
     exclude: CUSTOMS_EXCLUDE,
+    excludeOnTitle: true,
   },
   petrochemical: {
     whole: [
@@ -212,7 +229,11 @@ export function industryProfileCondition(name: string) {
     )`),
     sql`(p.source_id NOT IN ${sourceList([...profile.whole, ...titledSources])} AND p.search_text ~* ${profile.core})`,
   ];
-  const relevant = sql`((${branches.reduce((left, right) => sql`${left} OR ${right}`)}) AND p.search_text !~* ${profile.exclude})`;
+  // 排除词默认看 search_text（标题+摘要）；政策类档改成只看标题，避免摘要语境误伤政策。
+  const exclusion = profile.excludeOnTitle
+    ? sql`(p.title !~* ${profile.exclude} AND coalesce(p.original_title, '') !~* ${profile.exclude})`
+    : sql`p.search_text !~* ${profile.exclude}`;
+  const relevant = sql`((${branches.reduce((left, right) => sql`${left} OR ${right}`)}) AND ${exclusion})`;
   // 相关性只解决「是不是这个行业」，价值门槛再解决「值不值得给客户看」——协会年会、技术交流会过不了这一关。
   return sql`(${relevant} AND ${industryValueSql(name)} >= ${industryValueFloor(name)})`;
 }
