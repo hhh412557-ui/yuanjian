@@ -370,7 +370,7 @@ export async function loadTopicPage(slug: string, page: number, now?: Date): Pro
   const [rows, pool, brands, live] = await Promise.all([
     ids.length
       ? sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${topicEntry(topic, at)}
-          ORDER BY date_trunc('day', p.timeline_at) DESC,
+          ORDER BY date_trunc('day', p.timeline_at AT TIME ZONE 'Asia/Shanghai') DESC,
             ${topic.relevance ? industryValueSql(topic.relevance) : sql`0::int`} DESC,
             p.timeline_at DESC, p.article_id DESC`
       : [],
