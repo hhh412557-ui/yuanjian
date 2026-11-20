@@ -71,6 +71,27 @@ const CREDIT_MONTH = 6;
 
 const sourceList = (ids: readonly string[]) => (ids.length ? sql(ids) : sql(["__no_source__"]));
 
+// —— 关务档专属：两类「技术上正确、但和客户业务没交集」的内容，靠扣分沉到门槛以下 ——
+// 判据只有一条：这条信息改不改变「我方的货能不能出口、能不能通关、能不能享优惠」。
+/** 第三国之间的贸易救济裁决：只影响当事国自己的出口商，与我们的货无关。 */
+const THIRD_COUNTRY_CASE = "(反倾销|反补贴|低于公平价值|五年复审|五年期复审|337 ?调查)";
+/** 点名中国的裁决才是客户要的：他们自己的产品可能就在清单里。 */
+const CHINA_RELATED = "(中国|对华|中华人民共和国|China|PRC)";
+/** 制裁名单的逐条增删：合规部门查名单库，不读新闻。 */
+const SDN_ROSTER = "(列入 ?SDN|移出 ?SDN|SDN ?名单|名单条目身份|名单变动|制裁名单更新|解除制裁|解冻|重复条目)";
+/** 有操作影响的管制信息：通用许可证、实体与船舶、条例与行政令、行业性限制。 */
+const SANCTION_SUBSTANTIVE = "(通用许可证|一般许可证|GL ?[0-9]|实体|船舶|船只|条例|行政令|行业|许可例外|实体清单)";
+/** 高于任何一档的基础分差（82−70），命中即跌破门槛，不再只是排序靠后。 */
+const PENALTY_OFF_TOPIC = 40;
+
+/** 只有关务档加这两项：石化、浙江档的判据不同，共用会误伤。 */
+function customsPenalty(profile: string) {
+  if (profile !== "customs-compliance") return sql`+ 0`;
+  return sql`
+    - CASE WHEN p.title ~* ${THIRD_COUNTRY_CASE} AND p.title !~* ${CHINA_RELATED} THEN ${PENALTY_OFF_TOPIC} ELSE 0 END
+    - CASE WHEN p.title ~* ${SDN_ROSTER} AND p.title !~* ${SANCTION_SUBSTANTIVE} THEN ${PENALTY_OFF_TOPIC} ELSE 0 END`;
+}
+
 function kindsOf(profile: string): readonly IndustryKind[] {
   const kinds = INDUSTRY_KINDS[profile];
   if (!kinds) throw new Error(`未登记的行业价值档：${profile}`);
@@ -95,5 +116,6 @@ export function industryValueSql(profile: string) {
     + CASE WHEN coalesce(p.published_at, p.discovered_at) > now() - interval '7 days' THEN ${CREDIT_WEEK}
            WHEN coalesce(p.published_at, p.discovered_at) > now() - interval '30 days' THEN ${CREDIT_MONTH}
            ELSE 0 END
+    ${customsPenalty(profile)}
   )`;
 }
