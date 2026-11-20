@@ -101,14 +101,12 @@ const TH_CUSTOMS_NEWS = "(notification|announcement|exempt|duty-free|exemption|t
 // 仍按标题过一遍，只留关税与贸易措施类。中文标题保留「301」「232」「关税」等词，动词名词译成中文。
 const USTR_TARIFF = "(section 301|section 232|301|232|tariff|duty|duties|exclusion|safeguard|subsid|trade agreement|investigation|trade act|import restriction|export control|market access|quota|GSP|preference program|关税|加征|排除|清单|配额|301|232|贸易协议|贸易协定|市场准入|普惠制)";
 // 国际贸易署在联邦公报上的文件以反倾销、反补贴裁决为主，其余是出口贸易证书与行业咨询。
-// 中文标题全是「反倾销/反补贴/复审/初裁/终裁」，必须用中文词才能命中。
-const AD_CVD = "(antidumping|anti-dumping|countervailing|dumping|less than fair value|sunset review|administrative review|final results|preliminary determination|material injury|subsid|反倾销|反补贴|复审|初裁|终裁|低于公平价值|实质损害|日落复审|行政复审|倾销)";
-// 外国资产控制办公室（OFAC）：制裁名单与指定为主，也有大量程序性通知（许可证指引、报告要求），
-// 只收有制裁动作的条目——SDN 指定、除名、查封、处罚、制裁条例修订。中文标题保留 SDN/OFAC 缩写。
-const OFAC_ACTION = "(sanction|SDN|specially designated|designation|delisting|removal|blocked|freez|seiz|penalt|civil enforcement|settlement|sanctions program|specified persons|unblock|licen|transactions prohibited|制裁|列入|名单|冻结|指定|除名|查封|处罚|许可证|通用许可|资产冻结|SDN)";
-// 工业安全局（BIS）：出口管制与实体清单为主，混有就业统计、研讨会通知，只收管制动作类条目。
-// 中文标题保留 BIS/EAR/232 缩写与「实体清单」「出口管制」等中文词。
-const BIS_CONTROL = "(export control|entity list|end-user|end user|licen|denied person|unverified list|military end use|sanction|export administration|de minimis|decontrol|removal|addition to the entity|EAR|encryption control|national security control|出口管制|实体清单|最终用户|许可证|拒绝令|临时最终规则|出口禁令|出口管理|管制|232|国家安全|BIS)";
+// 贸易救济裁决只留涉华的：读这个板块的是中国发货人与货代，他们的货可能被列进清单；
+// 第三国之间的裁决（泰国柠檬酸、印度螺纹钢、墨西哥铁路罐车）与他们的货单无关，而美国商务部
+// 一天就能发十几条这类文件，正是它把板块冲成「美国公告栏」。裁决词中英并列：标题可能保留英文。
+const AD_CVD_ACTION = "(反倾销|反补贴|复审|初裁|终裁|税令|倾销|低于公平价值|antidumping|anti-dumping|countervailing|less than fair value)";
+const AD_CVD_SINO_CHINA = "(中国|对华|China|PRC|中华人民共和国)";
+const AD_CVD_SINO = `(${AD_CVD_SINO_CHINA}.*${AD_CVD_ACTION}|${AD_CVD_ACTION}.*${AD_CVD_SINO_CHINA})`;
 // 国际贸易委员会（ITC）：337 调查、反倾销/反补贴终裁、保障措施为主，也发年度报告与数据产品。
 // 中文标题保留「337」数字与「反倾销/反补贴/复审/终裁」等中文词。
 const ITC_ACTION = "(section 337|337 investigation|antidumping|anti-dumping|countervailing|subsid|material injury|safeguard|sunset review|final determination|general exclusion order|limited exclusion order|cease and desist|investigation|337|反倾销|反补贴|复审|初裁|终裁|实质损害|排除令|停止令|保障措施|调查|损害)";
@@ -118,6 +116,10 @@ const WTO_CORE = "(tariff|tariffs|anti-dumping|anti dumping|safeguard|countervai
 
 export const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
   "customs-compliance": {
+    // 这个档只服务客户的「归类 / 税率 / 合规」诉求，口径以客户给的各国官网白名单为准：
+    // 美国一侧是 USITC-HTS、CBP、FCC、USTR。联邦公报的 OFAC（制裁名单、通用许可证）与
+    // BIS（出口管制、实体清单）不在名单内——它们是「管制」而不是「关税」，一天十几条，
+    // 曾占掉板块 26% 并让首屏 20 条里 18 条是美国，故不绑进本主题（内容仍在主信息流）。
     // 新加坡海关的 feed 只有公告与通函，整源都是关务口径；
     // 塞尔维亚海关署的新闻栏目只发本署公告与执法动态，同属整源关务；
     // 财政部关税司「政策文件」栏目只放国务院关税税则委员会的公告与通知，整源即关税口径；
@@ -139,16 +141,11 @@ export const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
       sources: ["json-fr-ustr-documents"],
       pattern: USTR_TARIFF,
     }, {
+      // 美国联邦公报：ITA 是反倾销反补贴裁决，只收涉华的（见 AD_CVD_SINO）。
       sources: ["json-fr-ita-documents"],
-      pattern: AD_CVD,
+      pattern: AD_CVD_SINO,
     }, {
-      // 美国联邦公报：OFAC 是制裁与指定，BIS 是出口管制与实体清单，ITC 是 337 调查与反倾销终裁。
-      sources: ["json-fr-ofac-documents"],
-      pattern: OFAC_ACTION,
-    }, {
-      sources: ["json-fr-bis-documents"],
-      pattern: BIS_CONTROL,
-    }, {
+      // 美国联邦公报：ITC 是 337 调查与反倾销终裁。
       sources: ["json-fr-itc-documents"],
       pattern: ITC_ACTION,
     }, {

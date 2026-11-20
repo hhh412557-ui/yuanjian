@@ -495,11 +495,9 @@
         "json-fr-cbp-documents",
         "json-fr-ustr-documents",
         "json-fr-ita-documents",
-        "json-fr-ofac-documents",
-        "json-fr-bis-documents",
         "json-fr-itc-documents"
       ],
-      "definition": "各国海关税务当局、WCO/WTO 及美国联邦公报发布的关税、进出口管制、贸易救济与制裁合规动态。",
+      "definition": "各国海关税务当局与 WCO/WTO 发布的关税、归类、原产地、贸易救济与通关程序动态，含美国联邦公报上的关税措施与涉华贸易救济裁决。",
       "relevance": "customs-compliance"
     }
   ]

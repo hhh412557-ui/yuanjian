@@ -156,6 +156,8 @@ function topicEntry(t: Topic, now: Date) {
 /** A selected report in the topic index: the facts about it that the topic pages and their modules' parts read. */
 export interface TopicMember {
   id: string;
+  /** The source it came from: the page interleaves sources so one agency's stream cannot fill the screen. */
+  sourceId: string;
   at: Date;
   /** When the selected report became visible. */
   released: Date;
@@ -184,6 +186,7 @@ export interface TopicMember {
 
 interface SeatRow {
   id: string;
+  source_id: string;
   at: Date;
   released: Date;
   title: string;
@@ -220,7 +223,7 @@ async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): P
   const bound = [...new Set(topics.flatMap((t) => t.sourceIds))];
   const rows = await sql<SeatRow[]>`
     WITH seats AS (
-      SELECT p.article_id AS id, p.timeline_at AS at, coalesce(p.visible_after, p.timeline_at) AS released, p.title, p.score, (s.tier = 'T1') AS first_party,
+      SELECT p.article_id AS id, p.source_id, p.timeline_at AS at, coalesce(p.visible_after, p.timeline_at) AS released, p.title, p.score, (s.tier = 'T1') AS first_party,
         p.category, p.original_title, p.published_at, p.tags, p.fact_id,
         f.subject AS fact_subject, f.action AS fact_action, f.occurred_at AS fact_occurred_at, a.output->>'scope' AS scope,
         st.public_id::text AS story, ${topicMembership(topics, now)} AS topics
@@ -239,23 +242,91 @@ async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): P
     SELECT seats.*, dates.fact_published_at FROM seats LEFT JOIN dates ON dates.fact_id = seats.fact_id
     ORDER BY seats.at DESC, seats.id DESC`;
   return rows.map((r) => ({
-    id: r.id, at: r.at, released: r.released, title: r.title, topics: r.topics,
+    id: r.id, sourceId: r.source_id, at: r.at, released: r.released, title: r.title, topics: r.topics,
     score: r.score, firstParty: r.first_party, category: r.category, factId: r.fact_id, story: r.story,
     originalTitle: r.original_title, publishedAt: r.published_at, factPublishedAt: r.fact_published_at, tags: r.tags,
     factSubject: r.fact_subject, factAction: r.fact_action, factOccurredAt: r.fact_occurred_at, scope: r.scope,
   }));
 }
 
+/**
+ * 多国官方口径的主题（关务）：同一天的内容按国别轮转排列。
+ *
+ * 美国联邦公报是按 agency 全量抓的，六个源一天能产出十几条；客户要看的是「各国海关今天说了什么」，
+ * 而不是某一个国家的公告流水。所以同一天先把条目按国别分桶，再逐轮各取一条，让不同国家的官方
+ * 口径交替出场，某个国家一天的批量公告也就不会整段占满屏幕。
+ * 桶内仍保持「价值分 → 时间」的原顺序；哪个国家先开场，按该国有头条目的原名次。
+ * 未登记的主题不受影响。
+ */
+const MULTI_SOURCE_TOPICS = new Set(["customs-compliance"]);
+const beijingDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
+
+/**
+ * 信源 id 的国别：`web-th-customs-news` 取第二段 `th`，`rss-sg-customs-news` 取 `sg`。
+ * 联邦公报是个例外——它是美国政府的统一发布口，按 agency 拆成六个源（`json-fr-ustr-documents`），
+ * 第二段 `fr` 不是国别，仍算美国，否则六个源各占一桶，轮转就失效了。
+ */
+function sourceFamily(sourceId: string): string {
+  if (sourceId.startsWith("json-fr-")) return "us";
+  return sourceId.split("-")[1] ?? sourceId;
+}
+
+function interleaveByOrigin(members: TopicMember[]): TopicMember[] {
+  const out: TopicMember[] = [];
+  let bucket: TopicMember[] = [];
+  let day = "";
+  const flush = () => {
+    if (bucket.length === 0) return;
+    const queues = new Map<string, TopicMember[]>();
+    const firstAt = new Map<string, number>();
+    bucket.forEach((m, i) => {
+      const key = sourceFamily(m.sourceId);
+      const q = queues.get(key);
+      if (q) q.push(m);
+      else {
+        queues.set(key, [m]);
+        firstAt.set(key, i);
+      }
+    });
+    const order = [...queues.keys()].sort((a, b) => firstAt.get(a)! - firstAt.get(b)!);
+    let remaining = bucket.length;
+    let i = 0;
+    while (remaining > 0) {
+      const next = queues.get(order[i % order.length]!)!.shift();
+      if (next) {
+        out.push(next);
+        remaining -= 1;
+      }
+      i += 1;
+    }
+    bucket = [];
+  };
+  for (const m of members) {
+    const d = beijingDay.format(m.at);
+    if (d !== day) {
+      flush();
+      day = d;
+    }
+    bucket.push(m);
+  }
+  flush();
+  return out;
+}
+
 async function readIndex(now: Date): Promise<TopicIndex> {
   const members = (await readSeats(now)).filter((seat) => seat.topics.length > 0);
   const bySlug = new Map(TOPICS.map((t) => [t.slug, [] as TopicMember[]]));
   for (const seat of members) for (const slug of seat.topics) bySlug.get(slug)?.push(seat);
+  for (const t of TOPICS) {
+    if (!MULTI_SOURCE_TOPICS.has(t.slug)) continue;
+    const list = bySlug.get(t.slug);
+    if (list) bySlug.set(t.slug, interleaveByOrigin(list));
+  }
   const parts = serverModules().flatMap((m) => (m.topics?.page?.index ? [{ name: m.name, index: m.topics.page.index }] : []));
   return { at: now, bySlug, modules: new Map(await Promise.all(parts.map(async (p) => [p.name, await p.index(members, now)] as const))) };
 }
 
 const indexCache = cached(() => readIndex(new Date()), { freshMs: 60_000, maxStaleMs: 60_000 });
-
 /** A given `now` reads afresh (tests, a clock other than this minute's). */
 const topicIndex = (now?: Date) => (now ? readIndex(now) : indexCache.get());
 
