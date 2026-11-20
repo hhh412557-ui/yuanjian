@@ -61,7 +61,7 @@ const DYNAMICS_EXCLUDE = "(省委|省政府|党组|常务会议|全体会议|常
 const MEDIA_AI_PATTERN = "(人工智能|大模型|生成式|AIGC|智能体|多模态|具身智能|自动驾驶|智能驾驶|算力|智算|数据中心|机器学习|深度学习|预训练|微调|推理|GPU|NPU|AI|Anthropic|OpenAI|Claude|ChatGPT|Gemini|Qwen|通义|文心|ERNIE|豆包|Kimi|DeepSeek|智谱|MiniMax|月之暗面|元宝|Sora|Llama|Grok|Copilot|MoE|开源模型|Apple Intelligence|Siri)";
 const MEDIA_EXCLUDE = "(手机|笔记本|平板|耳机|手表|手环|显示器|路由器|电视|投影|音箱|机箱|显卡|处理器|加湿器|洗碗机|洗烘|洗衣机|冰箱|空调|扫地机|相机|镜头|剃须刀|充电|电池|开箱|上手|评测|跑分|参数|配置|售价|国补|直降|新低|破冰|秒杀|预售|开售|开卖|晒单|到手价|包邮|下单|早报|晚报|明星|绯闻|网红|销量|交付|乘用车|产销量|蔚来|理想汽车|小鹏|比亚迪|特斯拉|上汽|奇瑞|吉利|长城汽车|Switch|游戏|手游|主机|盲盒|故障|宕机|断网)";
 
-// 关务与合规（运输物流客户）：三个官方栏目都混有非关务新闻，必须按标题过滤，不能整源放行。
+// 关税与合规（运输物流客户）：三个官方栏目都混有非关税新闻，必须按标题过滤，不能整源放行。
 // 日文标题补齐税関、関税、通関、貨物与 NACCS 等词；英文侧覆盖 CBP 新闻里的 trade、shipment 与 WRO。
 const CUSTOMS_CORE = "(customs|tariff|duty|duties|import|export|clearance|excise|VAT|GST|origin|classification|AEO|border|quota|anti-dumping|safeguard|e-commerce|consignment|cargo|transit|bonded|trade|shipment|forced labor|withhold release order|WRO|counterfeit|关务|关税|海关|进出口|报关|清关|原产地|归类|反倾销|保税|跨境电商|税関|関税|輸入|輸出|通関|原産地|貨物|事後調査|特殊関税|NACCS|bea masuk|cukai|kepabeanan|pabean|tarif|impor|ekspor|таможен|пошлин|тариф|импорт|экспорт|сертификат|декларирован)";
 // 外事礼节、人事与招聘、系统运维、执法个案与企业的资质开业：海关官网这几类内容都不含决策信息。

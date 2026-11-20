@@ -34,7 +34,7 @@ const ZJ_DIGITAL_KINDS: readonly IndustryKind[] = [
   { label: "AI 与数字化政策", base: 70, sources: ["rss-ithome"] },
 ];
 
-// 关务与合规（运输物流客户）：关税与海关口径直接影响报关、清关与合规成本。
+// 关税与合规（运输物流客户）：关税与海关口径直接影响报关、清关与合规成本。
 const CUSTOMS_KINDS: readonly IndustryKind[] = [
   { label: "关务政策", base: 82, sources: ["web-eu-tax-customs-news", "web-cn-gss-tariff", "json-fr-ustr-documents", "json-fr-ofac-documents", "json-fr-bis-documents"] },
   { label: "关务规则", base: 78, sources: ["web-wco-newsroom", "rss-wto-news"] },

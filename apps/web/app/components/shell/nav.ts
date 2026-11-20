@@ -36,8 +36,8 @@ const SECTIONS: Array<{ title: string; items: NavItem[] }> = [
       { to: "/topics/network-security", label: "网络安全", icon: IconShield },
       { to: "/topics/ransomware-intelligence", label: "勒索情报", icon: IconAlert },
       { to: "/topics/threat-intelligence", label: "威胁情报", icon: IconEye },
-      // 关务是面向物流运输客户的重点主题，排在安全三件套之后的第一屏内，避免被侧边栏高度裁掉。
-      { to: "/topics/customs-compliance", label: "关务与合规", icon: IconDoc },
+      // 关税是面向物流运输客户的重点主题，排在安全三件套之后的第一屏内，避免被侧边栏高度裁掉。
+      { to: "/topics/customs-compliance", label: "关税与合规", icon: IconDoc },
       { to: "/topics/zj-digital-policy", label: "AI 与数字化", icon: IconSparkles },
       { to: "/topics/petrochemical-fiber", label: "石油化工化纤", icon: IconChart },
     ],
