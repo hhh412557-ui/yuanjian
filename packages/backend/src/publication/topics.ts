@@ -257,6 +257,8 @@ async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): P
  * 口径交替出场，某个国家一天的批量公告也就不会整段占满屏幕。
  * 桶内仍保持「价值分 → 时间」的原顺序；哪个国家先开场，按该国有头条目的原名次。
  * 未登记的主题不受影响。
+ * 两处都要用：索引里定「哪些条目进这一页」，取数后再排一次「这一页里怎么摆」——页面的最终
+ * SQL 要按价值分重排一遍，索引里的顺序到不了前台。
  */
 const MULTI_SOURCE_TOPICS = new Set(["customs-compliance"]);
 const beijingDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -271,20 +273,20 @@ function sourceFamily(sourceId: string): string {
   return sourceId.split("-")[1] ?? sourceId;
 }
 
-function interleaveByOrigin(members: TopicMember[]): TopicMember[] {
-  const out: TopicMember[] = [];
-  let bucket: TopicMember[] = [];
+function interleaveByOrigin<T>(items: T[], origin: (item: T) => { family: string; day: string }): T[] {
+  const out: T[] = [];
+  let bucket: T[] = [];
   let day = "";
   const flush = () => {
     if (bucket.length === 0) return;
-    const queues = new Map<string, TopicMember[]>();
+    const queues = new Map<string, T[]>();
     const firstAt = new Map<string, number>();
-    bucket.forEach((m, i) => {
-      const key = sourceFamily(m.sourceId);
+    bucket.forEach((item, i) => {
+      const key = origin(item).family;
       const q = queues.get(key);
-      if (q) q.push(m);
+      if (q) q.push(item);
       else {
-        queues.set(key, [m]);
+        queues.set(key, [item]);
         firstAt.set(key, i);
       }
     });
@@ -301,17 +303,20 @@ function interleaveByOrigin(members: TopicMember[]): TopicMember[] {
     }
     bucket = [];
   };
-  for (const m of members) {
-    const d = beijingDay.format(m.at);
+  for (const item of items) {
+    const d = origin(item).day;
     if (d !== day) {
       flush();
       day = d;
     }
-    bucket.push(m);
+    bucket.push(item);
   }
   flush();
   return out;
 }
+
+const seatOrigin = (m: TopicMember) => ({ family: sourceFamily(m.sourceId), day: beijingDay.format(m.at) });
+const rowOrigin = (r: ItemRow) => ({ family: sourceFamily(r.source_id), day: beijingDay.format(r.timeline_at) });
 
 async function readIndex(now: Date): Promise<TopicIndex> {
   const members = (await readSeats(now)).filter((seat) => seat.topics.length > 0);
@@ -320,7 +325,7 @@ async function readIndex(now: Date): Promise<TopicIndex> {
   for (const t of TOPICS) {
     if (!MULTI_SOURCE_TOPICS.has(t.slug)) continue;
     const list = bySlug.get(t.slug);
-    if (list) bySlug.set(t.slug, interleaveByOrigin(list));
+    if (list) bySlug.set(t.slug, interleaveByOrigin(list, seatOrigin));
   }
   const parts = serverModules().flatMap((m) => (m.topics?.page?.index ? [{ name: m.name, index: m.topics.page.index }] : []));
   return { at: now, bySlug, modules: new Map(await Promise.all(parts.map(async (p) => [p.name, await p.index(members, now)] as const))) };
@@ -450,10 +455,12 @@ export async function loadTopicPage(slug: string, page: number, now?: Date): Pro
     currentSeats(recheck, at, [topic]),
   ]);
   const groupName = TOPIC_GROUPS.find((g) => g.key === topic.group)?.name ?? "";
+  // The page's own SQL decides membership by value score; the rotation decides how they sit on screen.
+  const ordered = MULTI_SOURCE_TOPICS.has(topic.slug) ? interleaveByOrigin(rows, rowOrigin) : rows;
   return {
     topic: { ...summarize(topic, seats, index.at, brands, live), groupName, poolTotal: pool },
     modules: Object.fromEntries(parts.map((part) => [part.name, part.part(live)])),
-    items: rows.map(toFeedItemSummary),
+    items: ordered.map(toFeedItemSummary),
     page,
     pageCount,
     pageSize: TOPIC_PAGE_SIZE,
