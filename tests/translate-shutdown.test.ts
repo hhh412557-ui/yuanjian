@@ -1,4 +1,4 @@
-import { gate, stub, tag } from './setup.ts';
+import { gate, SIGTERM_SKIP, stub, tag } from './setup.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { after, before, test } from 'node:test';
@@ -49,7 +49,9 @@ before(async () => {
 });
 after(async () => { await provider.close(); await stopBoss(); await closeDb(); });
 
-for (const misaligned of [false, true]) test(`SIGTERM finishes the sent ${misaligned ? 'misaligned' : 'normal'} batch and resumes from its receipt`, async () => {
+// 这条用例验证「收到停机信号后把已发出的批次跑完」，要靠子进程真的收到 SIGTERM 才成立；
+// Windows 上信号处理器不执行（见 setup.ts 的 SIGTERM_SKIP），因此只有 POSIX 能跑。
+for (const misaligned of [false, true]) test(`SIGTERM finishes the sent ${misaligned ? 'misaligned' : 'normal'} batch and resumes from its receipt`, { skip: SIGTERM_SKIP }, async () => {
   active = { asked: gate(), hold: gate(), calls: 0, misaligned };
   const first = misaligned ? `First paragraph ${T}.` : `First paragraph ${T}. ${'English text '.repeat(170)}`;
   const second = misaligned ? `Second paragraph ${T}.` : `Second paragraph ${T}. ${'More English '.repeat(170)}`;

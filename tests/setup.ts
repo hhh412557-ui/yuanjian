@@ -108,5 +108,15 @@ export function gate<T = void>() {
 /** A short unique tag for the rows a test creates. */
 export const tag = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
+/**
+ * The skip option for tests that stop a spawned worker with SIGTERM and then wait for its handler to
+ * report back. Windows implements `child.kill('SIGTERM')` as TerminateProcess: the child's SIGTERM
+ * handler never runs (it exits with signal=SIGTERM, code=null), so the wait can only time out. Pass
+ * this straight into node:test's options — `false` on POSIX keeps the test running normally.
+ */
+export const SIGTERM_SKIP: string | false = process.platform === "win32"
+  ? "Windows 无法向子进程投递 SIGTERM（走 TerminateProcess，处理器不执行），依赖停机收尾的用例仅 POSIX 可跑"
+  : false;
+
 /** `seconds` after the site's edition time of a report kind on a Beijing date (EDITION_TIMES), so tests follow the site's schedule. */
 export const editionAt = (kind: keyof typeof EDITION_TIMES, date: string, seconds = 0) => new Date(beijingAt(date, EDITION_TIMES[kind]).getTime() + seconds * 1000);

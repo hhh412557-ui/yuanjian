@@ -219,7 +219,11 @@ test("dates in yyyymmdd and in JSON-LD are read", async () => {
   assert.equal(got.publishedAt?.toISOString(), "2026-09-24T00:00:00.000Z");
 });
 
-test("CCFA PTA spot adapter preserves the dated inland quote and its price changes", async () => {
+test("CCFA PTA spot adapter preserves the dated inland quote and its price changes", async (t) => {
+  // 适配器会拒收超过 7 天的行情（这是对的：现货页停更时不能把旧价当今日价）。
+  // 夹具里的日期是固定的 2026-10-23，所以必须把时钟钉在那一天，否则这个用例会随真实日期流逝
+  // 自行失败（2026-10-31 起就是如此）。时钟冻结只影响 Date，不影响 fetch 的超时。
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-10-24T12:00:00.000Z") });
   const [quote] = await fetchWebList({ id: "web-ccfa-pta-spot", config: { url: `${site}/ccfa-pta.html`, adapter: "ccfa_pta_spot" } } as never);
   assert.equal(quote!.title, "PTA内盘现货价 7,100 元/吨，较前日上涨100 元/吨（+1.43%）");
   assert.equal(quote!.publishedAt?.toISOString(), "2026-10-23T00:00:00.000Z");

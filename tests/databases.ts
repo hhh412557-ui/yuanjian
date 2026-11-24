@@ -65,7 +65,12 @@ if (process.env.NODE_TEST_CONTEXT && isMainThread) {
     await import("./standalone.ts");
   } else {
     const copy = `${name}_f${process.pid}_${suffix}`;
-    await onServer((db) => db`CREATE DATABASE ${db(copy)} TEMPLATE ${db(name)}`);
+    // A finished file's copy lives until the run's teardown, and Windows hands its PID straight to the
+    // next file's process: drop the name first so a reused PID finds an empty patch instead of 42P04.
+    await onServer(async (db) => {
+      await db`DROP DATABASE IF EXISTS ${db(copy)} WITH (FORCE)`;
+      await db`CREATE DATABASE ${db(copy)} TEMPLATE ${db(name)}`;
+    });
     process.env.DATABASE_URL = urlOf(copy);
   }
   const scratch = mkdtempSync(path.join(tmpdir(), scratchPrefix(process.ppid)));
