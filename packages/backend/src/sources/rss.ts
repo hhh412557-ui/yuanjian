@@ -253,5 +253,9 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
     }
     return { candidates: out, validator, notModified: false };
   }
-  throw new FetchError("not an RSS/Atom document");
+  // 抓到的不是 feed：把响应特征带进错误里。单说「不是 RSS」无法区分是站点改了地址、CDN/出网代理
+  // 回了 HTML 错误页，还是 ETag 协商拿回了别的东西——MIT News 的 AI 频道 2026-11-24 报过这条，
+  // 复核时 feed 本身完全正常（50 条），只能靠响应头与开头几个字节判断当时到底收到了什么。
+  const head = res.text().slice(0, 120).replace(/\s+/g, " ").trim();
+  throw new FetchError(`not an RSS/Atom document (${res.headers.get("content-type") ?? "no content-type"}, ${res.body.length} bytes, "${head}")`);
 }

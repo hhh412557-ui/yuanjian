@@ -58,3 +58,36 @@ test("customs relevance admits trade decisions and rejects recruitment noise", (
   assert.equal(include.test("Global Entry Mobile Enrollment event"), false);
   assert.ok(INDUSTRY_KINDS["customs-compliance"]?.some((kind) => kind.sources.includes("rss-us-cbp-newsroom")));
 });
+
+test("customs exclusion drops governance meetings without eating tariff policy", () => {
+  const profile = INDUSTRY_PROFILES["customs-compliance"]!;
+  const exclude = new RegExp(profile.exclude, "i");
+  const include = new RegExp(profile.titled[0]!.pattern, "i");
+
+  // 11/23 遗留噪音：EUCA 里尔首次管理委员会会议——机构组班子的通告，不含任何税则口径。
+  const euMeeting = "欧盟海关总署在里尔召开首次管理委员会会议";
+  const euMeetingEn = "EU Customs Authority holds first management board meeting in Lille";
+  assert.equal(include.test(euMeeting), true, "相关性本身放行，正是要靠排除词拦下");
+  assert.equal(include.test(euMeetingEn), true);
+  assert.equal(exclude.test(euMeeting), true);
+  assert.equal(exclude.test(euMeetingEn), true);
+
+  // 同族机构会议：第 N 次管理委员会会议、选举主席，一并拦掉。
+  assert.equal(exclude.test("EUCA 管理委员会第二次会议通过议事规则"), true);
+  assert.equal(exclude.test("Customs management board elects new chair"), true);
+
+  // 不能误杀「委员会 + 会议」的正式政策：关税税则委员会、WTO 保障措施委员会、
+  // 美国国际贸易委员会裁决都是客户真正要看的东西，排除词只认「管理委员会」这个机构名。
+  for (const title of [
+    "国务院关税税则委员会公布2027年关税调整方案",
+    "国务院关税税则委员会召开会议审议对美加征关税排除清单",
+    "欧盟于2026年11月23日向WTO保障措施委员会通报，对部分复合输入材料启动保障措施调查",
+    "美国国际贸易委员会对中国产塑料气球启动反倾销与反补贴调查",
+    "美国国际贸易委员会就中国和墨西哥镁碳砖反倾销与反补贴税令启动快速五年复审",
+    "Thailand Customs issues notification on tariff classification",
+    "CBP modifies Withhold Release Order on imported goods",
+    "Japan Customs holds seminar on EU customs reform for Japanese companies",
+  ]) {
+    assert.equal(exclude.test(title), false, title);
+  }
+});

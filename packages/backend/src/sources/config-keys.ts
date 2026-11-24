@@ -31,7 +31,9 @@ const KEYS: Record<SourceRow["kind"], string[]> = {
 
 // Objects with fixed keys (headers and bodyJson are request data, free-form).
 const NESTED: Record<string, string[]> = {
-  _yuanjian: ["initialBackfillLimit", "initialBackfillMonths"],
+  // `note` 只是给运营看的备注（源状态诊断留痕），采集器不读它：sources.json 没有注释语法，
+  // 「该源为何停用/为何报错」只能写在这里，否则下一次排查要重新抓一遍才知道原因。
+  _yuanjian: ["initialBackfillLimit", "initialBackfillMonths", "note"],
   ingestNoiseFilter: ["dropMarkers", "dropMarkersTitleOnly", "keepIfMatches"],
   itemUrlPrefixRewrite: ["from", "to"],
   requireBoolean: ["path", "equals"],
