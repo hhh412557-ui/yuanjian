@@ -11,6 +11,10 @@ import { z } from "zod";
 import { CATEGORY_KEYS } from "@yuanjian/contracts/taxonomy";
 import { CATEGORIES } from "@yuanjian/industry/taxonomy";
 import { SELECTION } from "@yuanjian/industry/selection";
+import {
+  averageDomainScore, domainScore as computeDomainScore, isDomainProfile, isScoringProfile, SCORING_PROFILES,
+  type DomainScoreCall, type ScoringProfile, type ScoringProfileKey,
+} from "@yuanjian/industry/scoring-profiles";
 import { sql } from "../db.ts";
 import { chatJson, ModelOutputError, type ContentPart } from "../providers/llm.ts";
 import { completeReceipt, ProviderRejectedError, ReceiptUnknownError } from "../providers/receipts.ts";
@@ -27,12 +31,14 @@ import {
 import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
+import { INDUSTRY_PROFILES } from "../publication/industry-relevance.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
 
 export const PROMPT_VERSIONS = {
   prefilter: promptVersion("prefilter"),
   score: promptVersion("selection-score"),
+  domainScore: promptVersion("score-customs", "score-ransomware", "score-petrochemical"),
   understand: promptVersion("understand"),
   summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "summarize-title-only", "identity-context"),
   structure: promptVersion("structure"),
@@ -49,9 +55,11 @@ export const SCORE_CALLS = 2;
 /**
  * The thresholds on the mean score, per source tier (industry/selection.ts): selected when
  * score1 + score2 >= 2 × threshold. Tiers without a threshold are not scored for 精选.
+ * A domain profile brings its own thresholds (industry/scoring-profiles.ts).
  */
-export function tierThreshold(tier: string): number | null {
-  return SELECTION.thresholds[tier] ?? null;
+export function tierThreshold(tier: string, profile: ScoringProfileKey = "general"): number | null {
+  if (!isDomainProfile(profile)) return SELECTION.thresholds[tier] ?? null;
+  return SCORING_PROFILES[profile].thresholds[tier] ?? null;
 }
 
 /** Unselected items above this mean are written like selected ones. */
@@ -71,6 +79,46 @@ export const SCORE_SYSTEM = promptText("selection-score");
 
 export const ScoreSchema = z.object({ attentionScore: z.coerce.number().int().min(0).max(100) });
 
+// 专用评分档（定制信源）
+
+/** 档位路由在 scoring-route.ts（那里只依赖行业相关性档，能脱离管线单独被测）。 */
+export { scoringProfileOf } from "./scoring-route.ts";
+import { scoringProfileOf } from "./scoring-route.ts";
+
+/** 专用档的系统提示词（industry/prompts/score-*.md）；通用档为 null，走 selection-score.md。 */
+const DOMAIN_SYSTEM: Partial<Record<ScoringProfileKey, string>> = {
+  "customs-compliance": promptText("score-customs"),
+  "ransomware-monitor": promptText("score-ransomware"),
+  petrochemical: promptText("score-petrochemical"),
+};
+
+/** 档的系统提示词：专用档用它自己的五轴与权重表，通用档用 selection-score。 */
+export function scoreSystemFor(profile: ScoringProfileKey): string {
+  return DOMAIN_SYSTEM[profile] ?? SCORE_SYSTEM;
+}
+
+const domainSchemas = new Map<ScoringProfileKey, z.ZodTypeAny>();
+
+/**
+ * 专用档的输出契约：内容类型、五轴、以及模型自己算出的业务分。
+ * 轴与类型按档生成，模型给出档外的类型会在这里被判为无效输出（而不是被静默接受）。
+ */
+export function domainSchemaFor(profile: ScoringProfile): z.ZodTypeAny {
+  let schema = domainSchemas.get(profile.key);
+  if (!schema) {
+    schema = z.object({
+      itemType: z.enum(Object.keys(profile.types) as [string, ...string[]]),
+      axes: z.object(Object.fromEntries(profile.axes.map((axis) => [axis.key, z.coerce.number().int().min(0).max(10)]))),
+      domainScore: z.coerce.number().int().min(0).max(100),
+    });
+    domainSchemas.set(profile.key, schema);
+  }
+  return schema;
+}
+
+/** 专用档的两次判断合成为一个业务分（实现在 industry/scoring-profiles.ts，可脱离管线单测）。 */
+
+
 const SCORE_TIME = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
 });
@@ -84,8 +132,10 @@ export function scoreInputTime(at: Date): string {
 /**
  * The score input: no source facts (the prompt forbids guessing them), the publication time, the
  * original title (items are scored before any Chinese copy exists) and the whole body.
+ * A domain profile also gets its own question and the closed list of content types, so the model
+ * never invents a type the weight table does not have.
  */
-export function buildScoreInput(a: AnalyzeInputArticle): string {
+export function buildScoreInput(a: AnalyzeInputArticle, domain: ScoringProfile | null = null): string {
   let body: string;
   if (a.xPost) {
     const quoted = a.xPost.quoted?.text ? `\n\n[引用 ${a.xPost.quoted.handle ? `@${a.xPost.quoted.handle}` : "原推文"}]：${a.xPost.quoted.text}` : "";
@@ -95,8 +145,16 @@ export function buildScoreInput(a: AnalyzeInputArticle): string {
   }
   if (!body) body = a.title;
   const at = a.publishedAt;
+  const guide = domain
+    ? [
+      "请按系统规则评估以下单篇材料所代表的事件，只输出 itemType、axes、domainScore。",
+      `【本档判据】\n${domain.question}`,
+      `【内容类型（只能选其一）】\n${Object.entries(domain.types).map(([key, type]) => `${key}（${type.label}）`).join("、")}`,
+      `【五轴】\n${domain.axes.map((axis) => `${axis.key}（${axis.label}）`).join("、")}`,
+    ].join("\n\n")
+    : "请按系统规则评估以下单篇材料所代表的事件。只输出 attentionScore。";
   return [
-    "请按系统规则评估以下单篇材料所代表的事件。只输出 attentionScore。",
+    guide,
     `【发布时间（北京时间）】\n${at ? scoreInputTime(at) : "未知（收录时间不代表发布时间）"}`,
     `【标题】\n${a.title.trim()}`,
     `【完整正文】\n${body.length > MAX_BODY_CHARS ? body.slice(0, MAX_BODY_CHARS) : body}`,
@@ -193,7 +251,15 @@ export interface AnalysisRun {
    * The independent score calls and the tier threshold they are held against; absent when the material
    * is not scored. `refused`: the model's content filter declined it, so it is not selected.
    */
-  scores: { model: string; threshold: number; values: number[]; receiptIds: number[]; reused: boolean; refused?: boolean } | null;
+  scores: {
+    model: string; profile: ScoringProfileKey; threshold: number; values: number[]; receiptIds: number[]; reused: boolean; refused?: boolean;
+    /** 专用档的合成结果：内容类型、均值五轴与复算业务分（通用档没有这一项）。 */
+    domainScore?: {
+      profile: ScoringProfileKey; itemType: string; axes: Record<string, number>; score: number;
+      /** 两次模型自算分的均值，只用于和 score 对比，发现算术偏差。 */
+      reported: number; calls: DomainScoreCall[];
+    };
+  } | null;
   /** The reader-facing copy: `understand` (selected, near-selected), `summarize`, `verbatim` (a Chinese short post), `none`. */
   writing: {
     kind: "understand" | "summarize" | "verbatim" | "none";
@@ -270,39 +336,73 @@ export async function runSelectionPrefilter(
 
 async function runScores(
   a: AnalyzeInputArticle,
+  profile: ScoringProfileKey,
   threshold: number,
   opts: StepOpts,
   onReceipt?: ReceiptObserver,
 ): Promise<NonNullable<AnalysisRun["scores"]>> {
   const model = opts.scoreModel ?? (await modelFor("score"));
   const call = scoreCall(model);
-  const input = buildScoreInput(a);
+  const domain = isDomainProfile(profile) ? SCORING_PROFILES[profile] : null;
+  const system = scoreSystemFor(profile);
+  const schema = domain ? domainSchemaFor(domain) : ScoreSchema;
+  const input = buildScoreInput(a, domain);
   const values: number[] = [];
   const receiptIds: number[] = [];
+  const domainCalls: DomainScoreCall[] = [];
   let reused = true;
   // One after the other: the second call reuses the provider's cached prompt.
   for (let i = 0; i < SCORE_CALLS; i++) {
     checkAnalysisRunning();
     try {
       const res = await chatJson({
-        model, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
-        schema: ScoreSchema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
+        model, purpose: "score_article", subject: subjectOf(a), promptVersion: domain ? PROMPT_VERSIONS.domainScore : PROMPT_VERSIONS.score, system, user: input,
+        schema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
         // Each call is its own paid request; an explicit re-evaluation gets new ones.
         attemptTag: tagged(opts.attemptTag, `score-${i + 1}`),
       });
       onReceipt?.(res.receiptId);
-      values.push(res.data.attentionScore);
+      if (domain) {
+        const data = res.data as { itemType: string; axes: Record<string, number>; domainScore: number };
+        // 模型自己算的和只留作诊断：这里按权重表复算，算错的是它，落库与排序认复算值。
+        const recomputed = computeDomainScore(domain, data.itemType, data.axes);
+        domainCalls.push({ itemType: data.itemType, axes: data.axes, reported: data.domainScore, recomputed });
+        values.push(recomputed);
+      } else {
+        values.push((res.data as { attentionScore: number }).attentionScore);
+      }
       receiptIds.push(res.receiptId);
       reused &&= res.reused;
     } catch (error) {
       const receiptId = observableReceiptId(error);
       if (receiptId !== null) onReceipt?.(receiptId);
       // The model's content filter declines the material (Zhipu 1301): not scored, so not selected.
-      if (isContentFilter(error)) return { model, threshold, values, receiptIds, reused: false, refused: true };
+      if (isContentFilter(error)) return { model, profile, threshold, values, receiptIds, reused: false, refused: true };
       throw error;
     }
   }
-  return { model, threshold, values, receiptIds, reused };
+  if (!domain) return { model, profile, threshold, values, receiptIds, reused };
+  // 只有两次都成功才合成分项；一次缺分就只留 score，不凭空造五轴。
+  const averaged = domainCalls.length === SCORE_CALLS ? averageDomainScore(domain, domainCalls) : null;
+  return {
+    model, profile, threshold, values, receiptIds, reused,
+    ...(averaged ? { domainScore: { profile, itemType: averaged.itemType, axes: averaged.axes, score: averaged.score, reported: averaged.reported, calls: domainCalls } } : {}),
+  };
+}
+
+/**
+ * The score step for an explicit profile: the evaluation scripts score a gold row as if it had come
+ * from that desk, where there is no source id to route on. Production goes through
+ * `runSelectionScores`, which routes first (scoring-route.ts).
+ */
+export async function runProfileScores(
+  a: AnalyzeInputArticle,
+  profile: ScoringProfileKey,
+  opts: StepOpts = {},
+  onReceipt?: ReceiptObserver,
+): Promise<AnalysisRun["scores"]> {
+  const threshold = tierThreshold(a.source.tier, profile);
+  return threshold === null ? null : runScores(a, profile, threshold, opts, onReceipt);
 }
 
 /** The production score step; its threshold stays case-specific even when an evaluator shares model output. */
@@ -311,8 +411,7 @@ export async function runSelectionScores(
   opts: StepOpts = {},
   onReceipt?: ReceiptObserver,
 ): Promise<AnalysisRun["scores"]> {
-  const threshold = tierThreshold(a.source.tier);
-  return threshold === null ? null : runScores(a, threshold, opts, onReceipt);
+  return runProfileScores(a, scoringProfileOf({ id: a.source.id, tags: a.source.tags }), opts, onReceipt);
 }
 
 export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<NonNullable<AnalysisRun["structure"]>> {
@@ -443,6 +542,13 @@ async function runTitleOnly(a: AnalyzeInputArticle, t: TranslateInput, opts: Ste
   return { kind: "verbatim", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh || copy.titleZh, reasonZh: null, identityGuard: copy.identityGuard, receiptIds: [res.receiptId], reused: res.reused };
 }
 
+/** 判据用的那个和：专用档把复算业务分按「两次」折算，让门槛比较只有一套写法。 */
+function decidedSum(scores: NonNullable<AnalysisRun["scores"]>): number | null {
+  if (scores.refused) return null;
+  if (scores.domainScore) return scores.domainScore.score * SCORE_CALLS;
+  return scores.values.length === SCORE_CALLS ? scores.values.reduce((total, v) => total + v, 0) : null;
+}
+
 /** Runs the steps on the material as it is (or reuses their receipts) without writing business results. */
 export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun> {
   checkAnalysisRunning();
@@ -453,7 +559,7 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): 
   const structure = runStructure(a, opts).then((value) => ({ value }), (error: unknown) => ({ error }));
   try {
     const scores = await runSelectionScores(a, opts);
-    const sum = scores && !scores.refused && scores.values.length === SCORE_CALLS ? scores.values.reduce((total, v) => total + v, 0) : null;
+    const sum = scores ? decidedSum(scores) : null;
     const near = sum !== null && (sum >= scores!.threshold * SCORE_CALLS || sum > UNDERSTAND_FLOOR * SCORE_CALLS);
     const s = await structure;
     if ("error" in s) throw s.error;
@@ -477,10 +583,12 @@ export function normalizeAnalysis(run: AnalysisRun) {
   // Original posts can consist entirely of media. Model-written copy still needs a title and summary.
   const relevance = label === "BLOCK" ? "block" : run.writing && (!titleZh || (!summaryZh && run.writing.kind !== "verbatim")) ? "unknown" : "pass";
   // Selected when the two scores add up to twice the tier threshold; the mean, floored, is the score
-  // shown (it never decides a half point on its own).
+  // shown (it never decides a half point on its own). A domain profile's mean is its business score,
+  // recomputed from the averaged axes.
   const values = run.scores && !run.scores.refused ? run.scores.values : null;
-  const sum = values?.length === SCORE_CALLS ? values.reduce((total, v) => total + v, 0) : null;
-  const score = sum === null ? null : Math.floor(sum / SCORE_CALLS);
+  const sum = run.scores ? decidedSum(run.scores) : null;
+  const domain = run.scores?.domainScore ?? null;
+  const score = domain ? domain.score : sum === null ? null : Math.floor(sum / SCORE_CALLS);
   const threshold = run.scores?.threshold ?? null;
   const selected = relevance === "pass" && sum !== null && threshold !== null && sum >= threshold * SCORE_CALLS;
   const subjects = run.structure?.subjects ?? [];
@@ -497,6 +605,11 @@ export function normalizeAnalysis(run: AnalysisRun) {
     scoreModel: run.scores?.model ?? null,
     scoreRefused: run.scores?.refused ?? false,
     threshold,
+    /** 专用档：档名、内容类型、均值五轴与复算业务分；通用档三项都是 null。 */
+    scoreProfile: run.scores?.profile ?? "general",
+    itemType: domain?.itemType ?? null,
+    scoreAxes: domain?.axes ?? null,
+    domainScore: domain?.score ?? null,
     category: run.structure?.category ?? null,
     tags,
     subjects,
@@ -538,6 +651,9 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold, ...(out.scoreRefused ? { scoreRefused: true } : {}),
     ...(w ? { writer: w.kind, writerModel: w.model, itemType: w.itemType ?? null, authorRole: w.authorRole ?? null } : {}),
     ...(w?.identityGuard?.outcome === "fallback" ? { identityGuard: w.identityGuard } : {}),
+    // 专用档的两次原始判断留在 output 里：内容类型、两次五轴、模型自算分与复算分。
+    // 复算分与自算分不一致不阻断（轴本身可用），但记录下来，便于校准提示词或发现模型在算错。
+    ...(run.scores?.domainScore ? { domainScoring: run.scores.domainScore } : {}),
     scope: out.scope, fact: out.fact,
   };
   const committed = await sql.begin(async (tx) => {
@@ -545,10 +661,11 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     const stale = !current || current.revision !== input.revision;
     const [row] = await tx<{ id: number }[]>`
       INSERT INTO analyses (article_id, input_revision, origin, model, prompt_version, receipt_ids, relevance, category, tags,
-        subjects, title_zh, summary_zh, reason_zh, score, selected, output)
+        subjects, title_zh, summary_zh, reason_zh, score, selected, score_profile, score_axes, domain_score, output)
       VALUES (${articleId}, ${input.revision}, 'model', ${w?.model ?? run.prefilter.model}, ${ANALYZE_PROMPT_VERSION}, ${receiptIds},
         ${out.relevance}, ${out.category}, ${out.tags}, ${out.subjects}, ${out.titleZh}, ${out.summaryZh}, ${out.reasonZh},
-        ${out.score}, ${out.selected}, ${tx.json(detail as never)})
+        ${out.score}, ${out.selected}, ${out.domainScore === null ? null : out.scoreProfile},
+        ${out.scoreAxes === null ? null : tx.json(out.scoreAxes as never)}, ${out.domainScore}, ${tx.json(detail as never)})
       RETURNING id`;
     for (const id of receiptIds) await completeReceipt(tx, id);
     if (!stale) {

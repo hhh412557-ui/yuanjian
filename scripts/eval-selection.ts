@@ -3,7 +3,10 @@
 // --models, the two scores deciding against the source tier's threshold — and is compared with your
 // decision. A threshold sweep shows what another threshold would have done. The gold file has one case
 // per line as GoldRow below describes; lines starting with // are skipped.
-// Usage: node --env-file=.env scripts/eval-selection.ts [--gold .data/gold.jsonl] [--models default,deepseek-flash] [--n 200] [--split all] [--label "..."]
+// Usage: node --env-file=.env scripts/eval-selection.ts [--gold .data/gold.jsonl] [--models default,deepseek-flash] [--n 200] [--split all] [--label "..."] [--profile customs-compliance]
+// --profile scores the gold rows with a custom desk's own prompt, five axes and thresholds (industry/
+// scoring-profiles.ts) instead of the general AI score, so a customer desk can be tuned on its own
+// labelled samples before it goes live.
 // Receipts make re-runs free; "either" cases are excluded from decisive metrics. Each run is also
 // imported into SelectBench (admin → SelectBench) with every case, unless --no-import is given.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -14,14 +17,17 @@ import { REPO_ROOT } from "@yuanjian/backend/config";
 import { closeDb } from "@yuanjian/backend/db";
 import {
   SELECTION_PROMPT_VERSION,
+  PROMPT_VERSIONS,
   buildScoreInput,
   normalizeAnalysis,
+  runProfileScores,
   runSelectionPrefilter,
   runSelectionScores,
   tierThreshold,
   type AnalysisRun,
   type AnalyzeInputArticle,
 } from "@yuanjian/backend/editorial/analyze";
+import { SCORING_PROFILES, isScoringProfile, type ScoringProfileKey } from "@yuanjian/industry/scoring-profiles";
 import { importSelectBenchRun } from "@yuanjian/backend/admin/selectbench";
 import { evalModels, pmap, positiveInt, safeReportNamePart, usageFor } from "./eval-tools.ts";
 
@@ -41,9 +47,22 @@ const { values } = parseArgs({
     concurrency: { type: "string", default: "6" },
     seed: { type: "string", default: "7" },
     label: { type: "string" },
+    profile: { type: "string", default: "general" },
     "no-import": { type: "boolean", default: false },
   },
 });
+
+// A custom desk scores its own five axes against its own thresholds; anything else is the general desk.
+const profileArg = values.profile!;
+if (profileArg !== "general" && !isScoringProfile(profileArg)) {
+  console.error(`--profile must be general or one of ${Object.keys(SCORING_PROFILES).join(", ")}`);
+  process.exit(2);
+}
+const profile: ScoringProfileKey = profileArg as ScoringProfileKey;
+// A custom desk's thresholds sit tighter and higher (industry/scoring-profiles.ts): sweep that band instead.
+const sweepRange = profile === "general"
+  ? { from: defaults.sweep[0] ?? 40, to: defaults.sweep[1] ?? 90 }
+  : { from: 54, to: 84 };
 
 interface GoldRow {
   caseId: string;
@@ -84,11 +103,14 @@ function toInput(r: GoldRow): AnalyzeInputArticle {
     excerpt: null,
     xPost: isX ? { authorName: m.sourceName, handle: "", text: body ?? m.title } : null,
     media: [],
-    source: { name: m.sourceName, kind: r.sourceFacts.sourceKind, tier: r.sourceFacts.sourceTier ?? "T2", firstParty: r.sourceFacts.firstParty ?? false },
+    // No real source id behind a gold row: the row's own name stands in, and --profile decides the desk.
+    source: { id: `gold-${r.caseId}`, name: m.sourceName, kind: r.sourceFacts.sourceKind, tier: r.sourceFacts.sourceTier ?? "T2", firstParty: r.sourceFacts.firstParty ?? false },
   };
 }
 
 const models = await evalModels(values.models, "score");
+// The desk's own question, axes and weight table; null on the general desk (the AI score).
+const domainProfile = isScoringProfile(profile) ? SCORING_PROFILES[profile] : null;
 
 const report: Record<string, unknown> = {};
 for (const model of models) {
@@ -106,17 +128,21 @@ for (const model of models) {
         return { r, out: normalizeAnalysis(run), receiptIds, error: null as string | null };
       }
 
-      const threshold = tierThreshold(input.source.tier);
+      const threshold = tierThreshold(input.source.tier, profile);
       if (threshold === null) {
         const run: AnalysisRun = { prefilter, scores: null, writing: null, structure: null };
         return { r, out: normalizeAnalysis(run), receiptIds, error: null as string | null };
       }
 
-      const key = buildScoreInput(input);
+      // The question text differs per desk, so the cache key does too.
+      const key = `${profile}:${buildScoreInput(input, domainProfile)}`;
       let request = scoreRequests.get(key);
       if (!request) {
         const sharedReceiptIds: number[] = [];
-        request = runSelectionScores(input, { scoreModel: model }, (id) => sharedReceiptIds.push(id)).then(
+        const scoreStep = profile === "general"
+          ? runSelectionScores(input, { scoreModel: model }, (id) => sharedReceiptIds.push(id))
+          : runProfileScores(input, profile, { scoreModel: model }, (id) => sharedReceiptIds.push(id));
+        request = scoreStep.then(
           (scores) => ({ scores, receiptIds: sharedReceiptIds, error: null }),
           (error: unknown) => ({ scores: null, receiptIds: sharedReceiptIds, error: String(error).slice(0, 200) }),
         );
@@ -151,7 +177,7 @@ for (const model of models) {
   const recall = tp / Math.max(1, tp + fn);
   const f1 = (2 * precision * recall) / Math.max(1e-9, precision + recall);
   const summary = {
-    model, n: sample.length, decisive: tp + fp + fn + tn, either, errors, tp, fp, fn, tn,
+    model, profile, n: sample.length, decisive: tp + fp + fn + tn, either, errors, tp, fp, fn, tn,
     accuracy: +((tp + tn) / Math.max(1, tp + fp + fn + tn)).toFixed(3),
     precision: +precision.toFixed(3), recall: +recall.toFixed(3), f1: +f1.toFixed(3),
     selectedRate: +((tp + fp) / Math.max(1, tp + fp + fn + tn)).toFixed(3),
@@ -160,9 +186,17 @@ for (const model of models) {
     wallSeconds: Math.round((Date.now() - started) / 1000),
   };
   console.log(JSON.stringify(summary));
+  if (domainProfile) {
+    // 各轴均值：调权重表就看这几个数——分数按表复算，轴上系统性偏高会在分数里放大。
+    const meanOf = (k: string) => {
+      const vals = results.flatMap((x) => (x.out?.scoreAxes ? [x.out.scoreAxes[k] ?? 0] : []));
+      return vals.length ? +(vals.reduce((s, v) => s + v, 0) / vals.length).toFixed(2) : null;
+    };
+    console.log(`  axes ${profile}: ${domainProfile.axes.map((a) => `${a.key}=${meanOf(a.key)}`).join(" ")}`);
+  }
   // Threshold sweep on the raw attention score (selection rule = relevance pass && score >= t).
   const sweep: Array<Record<string, number>> = [];
-  for (let t = defaults.sweep[0]; t <= defaults.sweep[1]; t += 2) {
+  for (let t = sweepRange.from; t <= sweepRange.to; t += 2) {
     let a = 0, b = 0, c = 0, d = 0;
     for (const x of results) {
       if (!x.out || x.r.gold.decision === "either") continue;
@@ -181,6 +215,8 @@ for (const model of models) {
     gold: x.r.gold.decision,
     decision: x.out ? (x.out.selected ? "select" : "reject") : null,
     score: x.out?.score ?? null,
+    itemType: x.out?.itemType ?? null,
+    axes: x.out?.scoreAxes ?? null,
     relevance: x.out?.relevance ?? null,
     category: x.out?.category ?? null,
     reason: x.out?.reasonZh ?? null,
@@ -192,8 +228,13 @@ for (const model of models) {
 const outDir = path.join(REPO_ROOT, ".data/eval");
 mkdirSync(outDir, { recursive: true });
 const splitName = safeReportNamePart(values.split!);
-const file = path.join(outDir, `selection-${splitName}-${sample.length}-${Date.now()}.json`);
-const meta = { split: values.split, n: sample.length, seed: Number(values.seed), promptVersion: SELECTION_PROMPT_VERSION, createdAt: new Date().toISOString() };
+const file = path.join(outDir, `selection-${profile === "general" ? "" : `${profile}-`}${splitName}-${sample.length}-${Date.now()}.json`);
+const meta = {
+  split: values.split, profile, n: sample.length, seed: Number(values.seed),
+  // The prompt that produced the scores: the desk's own on a custom profile, the general one otherwise.
+  promptVersion: profile === "general" ? SELECTION_PROMPT_VERSION : PROMPT_VERSIONS.domainScore,
+  createdAt: new Date().toISOString(),
+};
 writeFileSync(file, JSON.stringify({ meta, models: report }, null, 2));
 console.log(`report: ${file}`);
 if (!values["no-import"]) {

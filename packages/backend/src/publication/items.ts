@@ -1,7 +1,7 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
 import { CATEGORY_KEYS, toPublicApiCategory, webCategoryMembers, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@yuanjian/contracts/taxonomy";
-import type { FeedItemSummary, ItemSummary, MediaView, XPostView } from "@yuanjian/contracts/site";
+import type { DomainScoreView, FeedItemSummary, ItemSummary, MediaView, XPostView } from "@yuanjian/contracts/site";
 import { LIST_RANK, POLICY } from "@yuanjian/site";
 import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
@@ -20,6 +20,10 @@ export interface ItemRow {
   category: string | null;
   tags: string[];
   score: number | null;
+  /** 专用评分档；通用档三列都是 NULL（此时 score 就是唯一的分）。 */
+  score_profile: string | null;
+  score_axes: Record<string, number> | null;
+  domain_score: number | null;
   selected: boolean;
   channel: "news" | "x";
   url: string;
@@ -51,6 +55,7 @@ export interface ItemRow {
 /** Columns every item listing selects. Internal judgement details never leave this layer. */
 export const ITEM_COLUMNS = sql`
   p.article_id AS id, p.title, p.original_title, p.summary, p.reason, p.category, p.tags, p.score,
+  p.score_profile, p.score_axes, p.domain_score,
   p.selected, p.seat, p.channel, p.url, p.published_at, p.discovered_at, p.timeline_at, p.visibility,
   p.body_mode, p.indexable, p.fact_id, s.name AS source_name, s.participation_mode AS source_mode,
   a.x_post, a.author, a.language, a.media,
@@ -207,6 +212,15 @@ export function showsPost(row: { channel: string; body_mode: string }): boolean 
 }
 
 /** The shared public article; its X post is added as each answer shows it. */
+/**
+ * 一条条目的专用业务分；没有专用评分（通用档，或还没回填）返回 null。
+ * 三列必须同时存在才成立：只有分没有轴，详情页画不出拆解，反而像是给客户的空表格。
+ */
+export function domainScoreView(row: Pick<ItemRow, "score_profile" | "score_axes" | "domain_score">): DomainScoreView | null {
+  if (!row.score_profile || row.domain_score === null || !row.score_axes) return null;
+  return { profile: row.score_profile, score: Math.round(Number(row.domain_score)), axes: row.score_axes };
+}
+
 export function toItemSummary(row: ItemRow): ItemSummary {
   return {
     id: row.id,
@@ -225,6 +239,7 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     selected: row.selected,
     channel: row.channel,
     story: row.story_public_id ? { publicId: row.story_public_id, title: row.story_title ?? "" } : null,
+    domainScore: domainScoreView(row),
   };
 }
 
@@ -240,6 +255,7 @@ export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
     id: item.id, title: item.title, summary: item.summary ?? (x?.text || null), reason: item.reason,
     source: item.source, publishedAt: item.publishedAt, timelineAt: item.timelineAt,
     category: item.category, tags: item.tags, score: item.score, selected: item.selected, channel: item.channel,
+    domainScore: item.domainScore,
     x: x ? {
       authorName: x.authorName, handle: x.handle, avatarUrl: x.avatarUrl,
       ...(x.avatarSrcSet ? { avatarSrcSet: x.avatarSrcSet } : {}), media: x.media,

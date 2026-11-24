@@ -3,13 +3,14 @@
 import { IntentLink } from "../../components/ui/IntentLink";
 import { useMemo } from "react";
 import type { FeedItemSummary } from "@yuanjian/contracts/site";
+import type { TopicScoreMode } from "@yuanjian/site";
 import { IconChevronRight } from "../../components/icons";
 import { beijingDate } from "@yuanjian/contracts/time";
 import { markRead, useReadSet } from "../../lib/local-state";
 import { DayHeader, TimelineSlot } from "./Timeline";
 import { FeedItem } from "./FeedItem";
 
-export function DayList({ items, todayCount = null, headerAside, showTopicBadge = false, hideScore = false }: { items: FeedItemSummary[]; todayCount?: number | null; headerAside?: React.ReactNode; showTopicBadge?: boolean; hideScore?: boolean }) {
+export function DayList({ items, todayCount = null, headerAside, showTopicBadge = false, scoreMode = "general" }: { items: FeedItemSummary[]; todayCount?: number | null; headerAside?: React.ReactNode; showTopicBadge?: boolean; scoreMode?: TopicScoreMode }) {
   const readSet = useReadSet();
   const today = beijingDate(Date.now());
   const days = useMemo(() => {
@@ -30,7 +31,7 @@ export function DayList({ items, todayCount = null, headerAside, showTopicBadge 
           <ol className="lg:pt-1">
             {list.map((it) => (
               <TimelineSlot key={it.id} at={it.timelineAt}>
-                <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags showTopicBadge={showTopicBadge} hideScore={hideScore} at={it.timelineAt} />
+                <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags showTopicBadge={showTopicBadge} scoreMode={scoreMode} at={it.timelineAt} />
               </TimelineSlot>
             ))}
           </ol>

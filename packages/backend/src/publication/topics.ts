@@ -447,7 +447,8 @@ export async function loadTopicPage(slug: string, page: number, now?: Date): Pro
     ids.length
       ? sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${topicEntry(topic, at)}
           ORDER BY date_trunc('day', p.timeline_at AT TIME ZONE 'Asia/Shanghai') DESC,
-            ${topic.relevance ? industryValueSql(topic.relevance) : sql`0::int`} DESC,
+            -- 定制主题按专用业务分排序；还没回填的条目退回确定性行业价值分，新旧数据无缝过渡。
+            ${topic.relevance ? sql`coalesce(p.domain_score, ${industryValueSql(topic.relevance)})` : sql`0::int`} DESC,
             p.timeline_at DESC, p.article_id DESC`
       : [],
     poolTotal(topic, now),

@@ -6,9 +6,9 @@ import { Link } from "react-router";
 import { IntentLink } from "../../components/ui/IntentLink";
 import type { GroupInfo, FeedItemSummary, TimelineFilters } from "@yuanjian/contracts/site";
 import { CATEGORY_LABELS } from "@yuanjian/contracts/taxonomy";
-import { ITEM_COPY } from "@yuanjian/site";
+import { ITEM_COPY, type TopicScoreMode } from "@yuanjian/site";
 import { SameEventBadge, SelectedBadge } from "../../components/ui/Badge";
-import { ScoreLabel } from "../../components/ui/Score";
+import { DomainScoreLabel, ScoreLabel } from "../../components/ui/Score";
 import { beijingTime } from "@yuanjian/contracts/time";
 import { CardCover, MediaThumbs, SourceLine, StarButton } from "./parts";
 import { GroupButton, GroupSources } from "./ReadingGroup";
@@ -25,13 +25,16 @@ export interface FeedItemProps {
   showTags?: boolean;
   /** Show the category as a prominent topic badge in the metadata row. */
   showTopicBadge?: boolean;
-  /** Leave the AI score off this card (policy topics, where a score says nothing about an official notice). */
-  hideScore?: boolean;
+  /**
+   * Which score this list puts on the card: `general` (default) the AI score, `domain` the profile's
+   * business score, `hidden` none at all (policy notices, where scoring an official document is rude).
+   */
+  scoreMode?: TopicScoreMode;
   /** The time the item sits at in its list; phones show it in the source line (desktop: on the rail). */
   at?: string;
 }
 
-export const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, showTopicBadge = false, hideScore = false, at }: FeedItemProps) {
+export const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, showTopicBadge = false, scoreMode = "general", at }: FeedItemProps) {
   const isX = item.channel === "x" && !!item.x;
   const open = () => {
     rememberPreview(item);
@@ -64,7 +67,19 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1 pl-2 lg:gap-1.5">
-          {!hideScore && (
+          {scoreMode === "domain" ? (
+            // Custom topics: the business score speaks to "does this change my cargo/my patch/my buying",
+            // which the general AI score does not. Before the worker has scored an item, show nothing
+            // rather than the AI score — a customer reading "AI 评分 72" on a tariff notice learns nothing.
+            <>
+              <span className="hidden lg:inline-flex">
+                <DomainScoreLabel domainScore={item.domainScore} />
+              </span>
+              <span className="lg:hidden">
+                <DomainScoreLabel domainScore={item.domainScore} compact />
+              </span>
+            </>
+          ) : scoreMode === "general" ? (
             <>
               <span className="hidden lg:inline-flex">
                 <ScoreLabel score={item.score} />
@@ -73,7 +88,7 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
                 <ScoreLabel score={item.score} compact />
               </span>
             </>
-          )}
+          ) : null}
           <span className="-my-[11px] -mr-3 inline-flex lg:-my-1 lg:mr-0">
             <StarButton item={item} className="size-11 lg:size-[26px]" />
           </span>

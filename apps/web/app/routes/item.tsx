@@ -2,14 +2,14 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { Await, isRouteErrorResponse, Link, useAsyncError, useLoaderData, useNavigate, useRevalidator, type ClientLoaderFunctionArgs } from "react-router";
 import type { Route } from "./+types/item";
 import type { FeedItemSummary, SiteItemDetail } from "@yuanjian/contracts/site";
-import { ITEM_COPY, SITE } from "@yuanjian/site";
+import { ITEM_COPY, SITE, topicScoreMode, type TopicScoreMode } from "@yuanjian/site";
 import { cachedPage, loadOr404 } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { articleLd, breadcrumbLd, pageMeta, siteUrl, titled } from "../lib/seo";
 import { fullDateTime, relativeTime } from "../lib/format";
 import { markRead } from "../lib/local-state";
 import { SameEventBadge, SelectedBadge } from "../components/ui/Badge";
-import { ScoreLabel, shownScore } from "../components/ui/Score";
+import { DomainScoreLabel, ScoreAxes, ScoreLabel, shownScore } from "../components/ui/Score";
 import { PillTabs } from "../components/ui/Tabs";
 import { ArticleLayout, RailSection } from "../components/ui/Page";
 import { Menu, MenuItem } from "../components/ui/Menu";
@@ -166,6 +166,18 @@ export default function ItemPage() {
   );
 }
 
+/**
+ * Which score this article shows. A custom topic's report carries a business score and no AI score —
+ * "AI 评分 72" on a tariff notice reads as a verdict on an official document and tells a customer
+ * nothing; the five axes under it are what they came for. Everything else keeps the AI score.
+ */
+function detailScoreMode(item: SiteItemDetail): TopicScoreMode {
+  if (item.domainScore) return "domain";
+  if (item.topics.some((t) => topicScoreMode(t.slug) === "domain")) return "domain";
+  if (item.topics.some((t) => topicScoreMode(t.slug) === "hidden")) return "hidden";
+  return "general";
+}
+
 /** Phones, while the article loads: what the card showed, in the article's own places. */
 function ItemPreview({ preview }: { preview: FeedItemSummary }) {
   const [toast, setToast] = useToast();
@@ -183,10 +195,16 @@ function ItemPreview({ preview }: { preview: FeedItemSummary }) {
           {!preview.publishedAt && <span>收录于</span>}
           <time dateTime={shownAt} className="mono">{fullDateTime(shownAt)}</time>
           {preview.selected && <span className="ml-1">{preview.sameEvent ? <SameEventBadge /> : <SelectedBadge />}</span>}
-          {shownScore(preview.score) !== null && (
+          {preview.domainScore ? (
             <span className="ml-1">
-              <ScoreLabel score={preview.score} />
+              <DomainScoreLabel domainScore={preview.domainScore} />
             </span>
+          ) : (
+            shownScore(preview.score) !== null && (
+              <span className="ml-1">
+                <ScoreLabel score={preview.score} />
+              </span>
+            )
           )}
         </div>
         {!isX && <h1 data-page-title="" className="text-[26px] font-bold leading-[1.38] tracking-[-0.01em] text-ink">{preview.title}</h1>}
@@ -287,6 +305,7 @@ function ItemView({ item }: { item: SiteItemDetail }) {
   const timeLabel = item.publishedAt ? "发布时间" : "收录时间";
   const summaryOnly = item.readingMode === "summary-only";
   const showOutline = item.outline.length >= 3;
+  const scoreMode = detailScoreMode(item);
   const originalLabel = isX ? "在 X 查看原推" : "打开原文";
 
   const related = item.relatedStories.filter((s) => s.publicId !== item.story?.publicId);
@@ -344,10 +363,11 @@ function ItemView({ item }: { item: SiteItemDetail }) {
       {moreMenu}
     </div>
   );
-  const verdict = (item.selected || shownScore(item.score) !== null) && (
+  const hasScore = scoreMode === "domain" ? !!item.domainScore : scoreMode === "general" && shownScore(item.score) !== null;
+  const verdict = (item.selected || hasScore) && (
     <div className="flex items-center gap-2">
       {item.selected && (item.sameEvent ? <SameEventBadge /> : <SelectedBadge />)}
-      <ScoreLabel score={item.score} />
+      {scoreMode === "domain" ? <DomainScoreLabel domainScore={item.domainScore} /> : hasScore ? <ScoreLabel score={item.score} /> : null}
     </div>
   );
 
@@ -391,7 +411,12 @@ function ItemView({ item }: { item: SiteItemDetail }) {
           <p className="text-[13.5px] leading-[1.8] text-ink-2">{item.reason}</p>
         </RailSection>
       ) : (
-        verdict && <RailSection title={shownScore(item.score) !== null ? "AI 评分" : undefined}>{verdict}</RailSection>
+        verdict && <RailSection title={scoreMode === "domain" ? "业务分" : hasScore ? "AI 评分" : undefined}>{verdict}</RailSection>
+      )}
+      {scoreMode === "domain" && item.domainScore && (
+        <RailSection title="业务分构成">
+          <ScoreAxes domainScore={item.domainScore} />
+        </RailSection>
       )}
       {item.topics.length > 0 && (
         <RailSection title="主题">
@@ -466,10 +491,18 @@ function ItemView({ item }: { item: SiteItemDetail }) {
                 {item.sameEvent ? <SameEventBadge /> : <SelectedBadge />}
               </span>
             )}
-            {shownScore(item.score) !== null && (
-              <span className="ml-1 lg:hidden">
-                <ScoreLabel score={item.score} />
-              </span>
+            {scoreMode === "domain" ? (
+              item.domainScore && (
+                <span className="ml-1 lg:hidden">
+                  <DomainScoreLabel domainScore={item.domainScore} />
+                </span>
+              )
+            ) : (
+              hasScore && (
+                <span className="ml-1 lg:hidden">
+                  <ScoreLabel score={item.score} />
+                </span>
+              )
             )}
           </div>
           {!isX && <h1 data-page-title="" className="text-[26px] font-bold leading-[1.38] tracking-[-0.01em] text-ink lg:text-[32px] lg:leading-[1.34] xl:text-[36px] xl:leading-[1.3]">{item.title}</h1>}

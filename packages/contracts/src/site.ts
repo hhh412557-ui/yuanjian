@@ -54,10 +54,52 @@ export interface ItemSummary {
   selected: boolean;
   channel: "news" | "x";
   story: StoryRef | null;
+  /**
+   * 专用评分档的业务分（industry/scoring-profiles.ts）：定制主题用它替代通用 AI 评分。
+   * 通用档的条目没有这一项——此时 `score` 仍是它唯一的分。
+   */
+  domainScore?: DomainScoreView | null;
 }
 
+/** 一条定制条目的业务分：档名、0–100 的分，以及构成它的五轴（详情页画条形图）。 */
+export interface DomainScoreView {
+  profile: string;
+  score: number;
+  /** 轴键 → 0–10 的整数分；键的顺序与中文标签见 `SCORING_AXES`。 */
+  axes: Record<string, number>;
+}
+
+/** 业务分的档名中文名，界面上的「业务分 · 关税与合规」用它。 */
+export const SCORING_PROFILE_LABELS: Record<string, string> = {
+  "customs-compliance": "关税与合规",
+  "ransomware-monitor": "勒索威胁",
+  petrochemical: "石化化纤",
+};
+
+/**
+ * 五轴的中文名，界面上的条形图用它。与 industry/scoring-profiles.ts 的 label 一致；
+ * 前端只依赖契约包，不直接引 industry 包（那里是服务端代码）。
+ */
+export const SCORING_AXES: Record<string, { profile: string; order: number; label: string; hint: string }> = {
+  impact: { profile: "customs-compliance", order: 1, label: "业务影响度", hint: "是否改变税率、准入、通关成本" },
+  binding: { profile: "customs-compliance", order: 2, label: "约束力与权威度", hint: "生效法令高于征求意见与会议通告" },
+  relevance: { profile: "customs-compliance", order: 3, label: "货流与涉华相关性", hint: "是否打到中国发货人的货上" },
+  urgency: { profile: "customs-compliance", order: 4, label: "时效紧迫性", hint: "是否立即生效、有明确窗口期" },
+  actionability: { profile: "customs-compliance", order: 5, label: "可执行明确度", hint: "是否给出税号、税率、清单与流程" },
+  severity: { profile: "ransomware-monitor", order: 1, label: "危害与规模", hint: "停摆程度、数据量、赎金规模" },
+  credibility: { profile: "ransomware-monitor", order: 2, label: "证据确凿度", hint: "官方确认高于暗网单方宣称" },
+  scope: { profile: "ransomware-monitor", order: 3, label: "行业与地域关联", hint: "是否打到我们的同行" },
+  exploitability: { profile: "ransomware-monitor", order: 4, label: "入口与手法清晰度", hint: "是否写明 CVE、入口与 TTPs" },
+  defensibility: { profile: "ransomware-monitor", order: 5, label: "处置与防护价值", hint: "是否附带补丁、IOC、检测规则" },
+  price_signal: { profile: "petrochemical", order: 1, label: "价格与供需信号", hint: "报价、开工率、库存与检修" },
+  policy_benefit: { profile: "petrochemical", order: 2, label: "政策与申报价值", hint: "能否直接申报补贴或技改" },
+  competitor_move: { profile: "petrochemical", order: 3, label: "竞品实质动作", hint: "扩产、投产、检修、并购" },
+  safety_compliance: { profile: "petrochemical", order: 4, label: "安全环保风险", hint: "事故、督察处罚与危化品监管" },
+  evidence: { profile: "petrochemical", order: 5, label: "事实数据完整度", hint: "有没有报价、产能数字与公告依据" },
+};
+
 /** The fields rendered by a site feed card; full original text lives in the item detail. */
-export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel"> {
+export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "domainScore"> {
   x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "media"> & {
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;

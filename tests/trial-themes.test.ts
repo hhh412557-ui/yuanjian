@@ -5,8 +5,9 @@ import { trialTheme, TRIAL_SURVEY_FOCUS } from "@yuanjian/contracts/trial-profil
 import { TRIAL_THEME_IDS, TRIAL_THEME_TO_CATEGORY } from "@yuanjian/contracts/trial-themes";
 
 test("trial theme mapping covers all themes with public API categories", () => {
-  assert.equal(TRIAL_THEME_IDS.length, 13);
-  assert.equal(new Set(TRIAL_THEME_IDS).size, 13);
+  // 11 月的两波客户档各加了一个主题：customs-compliance（关税与合规）、sec-research（研究报告）。
+  assert.equal(TRIAL_THEME_IDS.length, 14);
+  assert.equal(new Set(TRIAL_THEME_IDS).size, 14);
   assert.deepEqual(Object.keys(TRIAL_THEME_TO_CATEGORY).sort(), [...TRIAL_THEME_IDS].sort());
 
   for (const themeId of TRIAL_THEME_IDS) {

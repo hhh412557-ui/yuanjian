@@ -111,6 +111,12 @@ export const POLICY = {
   xPostIsFullText: true,
 } as const;
 
+/**
+ * 一个列表该显示哪一种分：`general` 通用 AI 评分、`domain` 专用业务分、`hidden` 不显示。
+ * 列表把这一项一路传给卡片，卡片据此决定画哪个徽标（见 `apps/web/app/components/ui/Score.tsx`）。
+ */
+export type TopicScoreMode = "general" | "domain" | "hidden";
+
 /** 条目卡片和详情页上的几处说法和显示。 */
 export const ITEM_COPY = {
   /** 模型写的那句理由叫什么：卡片、详情页、Markdown 导出、给 Agent 的回答和群推送都用它。 */
@@ -118,11 +124,24 @@ export const ITEM_COPY = {
   /** 读者在网页和分享图上看不看得到 AI 评分。只管显示：公开 API 和 MCP 的数据照样带 score，后台照常显示。 */
   showScore: true,
   /**
-   * 这些主题的列表不显示 AI 评分（主题 slug）。政策公告类内容由官方渠道发布，评分对它没有参考意义，
-   * 显示出来反而像是给官方文件打分。留空表示所有主题都按 showScore 显示。
+   * 主题里显示哪一种分（主题 slug → 模式）：
+   *   `general`（默认）——显示通用 AI 评分；
+   *   `domain`——显示专用业务分「业务分 XX」，条目还没有专用评分时**不显示通用分**，
+   *             因为通用分衡量的是「对 AI 读者值不值得打开」，对关税公告这类材料是误导；
+   *   `hidden`——完全不显示分数（政策公告类内容由官方渠道发布，给官方文件打分不像话）。
+   * 没列出的主题走 `general`。
    */
-  hideScoreTopics: ["customs-compliance"] as readonly string[],
+  topicScoreDisplay: {
+    "customs-compliance": "domain",
+    "petrochemical-fiber": "domain",
+    "ransomware-intelligence": "domain",
+  } as Readonly<Record<string, TopicScoreMode>>,
 };
+
+/** 一个主题该用哪种分显示；没配置的主题是 general。 */
+export function topicScoreMode(slug: string | null | undefined): TopicScoreMode {
+  return (slug && ITEM_COPY.topicScoreDisplay[slug]) || "general";
+}
 
 /** 关于页的一张二维码卡片。 */
 interface ContactCard {

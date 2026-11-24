@@ -1,4 +1,4 @@
-import { ITEM_COPY, REPORTS, SITE } from "@yuanjian/site";
+import { REPORTS, SITE, topicScoreMode } from "@yuanjian/site";
 import { Link, redirect, useLoaderData } from "react-router";
 import type { Route } from "./+types/topic";
 import type { TopicPage } from "@yuanjian/contracts/site";
@@ -139,7 +139,7 @@ export default function TopicRoute() {
           <EmptyState title="这个主题暂时还没有精选内容" />
         </div>
       ) : (
-        <DayList items={items} hideScore={ITEM_COPY.hideScoreTopics.includes(topic.slug)} headerAside={<span className="num whitespace-nowrap">第 {first}–{last} 条<span className="hidden sm:inline"> · 共 {topic.total.toLocaleString("zh-CN")} 条</span></span>} />
+        <DayList items={items} scoreMode={topicScoreMode(topic.slug)} headerAside={<span className="num whitespace-nowrap">第 {first}–{last} 条<span className="hidden sm:inline"> · 共 {topic.total.toLocaleString("zh-CN")} 条</span></span>} />
       )}
       <Pagination page={page} pageCount={pageCount} href={href} />
     </div>
