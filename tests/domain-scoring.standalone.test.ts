@@ -126,8 +126,26 @@ test("sources route to the profile their topic already binds them to, never whol
   // 没有标题就无从判断，宁可通用档。
   assert.equal(scoringProfileOf({ title: "", source: { id: "rss-guardian-world" } }), "general");
 
-  // 勒索：没有行业相关性档，按信源标签路由。
+  // 勒索：与关务/石化同一范式——整源专源放行，混合安全源按标题或摘要判。
   assert.equal(scoringProfileOf({ title: "某制造业企业遭勒索软件攻击", source: { id: "rss-unit42", tags: ["厂商研究", "勒索情报"] } }), "ransomware-monitor");
+  // 回归 ③：混合安全源（BleepingComputer／Unit 42／Sophos X-Ops）不是整源勒索口径。
+  // 一条普通漏洞或系统更新，整源路由会让它既拿一个无意义的勒索分、又掉出全站精选与网安日报。
+  assert.equal(scoringProfileOf({ title: "Windows 11 累积更新修复 12 个漏洞", source: { id: "rss-bleepingcomputer", tags: ["海外媒体", "勒索情报"] } }), "general");
+  assert.equal(scoringProfileOf({ title: "某厂商发布季度威胁报告", source: { id: "rss-sophos-xops", tags: ["厂商研究", "勒索情报"] } }), "general");
+  // 但摘要点了勒索的仍要按勒索口径评分（路由看标题+摘要，与 search_text 对齐）。
+  assert.equal(scoringProfileOf({
+    title: "某厂商发布季度威胁报告",
+    excerpt: "报告指出 LockBit 仍是本季度最活跃的勒索家族。",
+    source: { id: "rss-sophos-xops", tags: ["厂商研究", "勒索情报"] },
+  }), "ransomware-monitor");
+  // 家族名与英文表述同样命中（中英文词表）。
+  for (const title of ["Akira claims breach of a manufacturer", "RansomHub 新增受害者", "Cl0p 利用零日窃取数据", "黑客索要赎金 500 万美元"]) {
+    assert.equal(scoringProfileOf({ title, source: { id: "rss-bleepingcomputer", tags: ["勒索情报"] } }), "ransomware-monitor", title);
+  }
+  // 整源专源不看标题：人工投递的勒索情报源进来的每一条都是勒索口径。
+  for (const id of ["ext-ransomware-intel", "external-ransomware-leak-sites"]) {
+    assert.equal(scoringProfileOf({ title: "站点可用性变更", source: { id, tags: ["勒索情报"] } }), "ransomware-monitor", id);
+  }
   // 主站 AI / 综合新闻／普通网安的源一律通用档：Phase 1 不能顺手改掉主站的评分口径。
   for (const id of ["rss-openai-blog", "rss-ithome", "rss-cisa-advisories", "json-nvd-cve"]) {
     assert.equal(scoringProfileOf({ title: "OpenAI 发布新模型", source: { id, tags: ["海外媒体"] } }), "general", id);
@@ -146,9 +164,11 @@ test("a batch takes a desk's candidate sources, then routes every article on its
     { id: "rss-bbc-chinese", tags: [] },
     { id: "rss-unit42", tags: ["勒索情报"] },
     { id: "rss-openai-blog", tags: [] },
+    // 整源专源即使标签缺失也算候选：路由按 id 放行，回填不该漏掉它。
+    { id: "ext-ransomware-intel", tags: [] },
   ];
   assert.deepEqual(deskSourceIds("customs-compliance", sources), ["rss-sg-customs-news", "rss-wto-news"]);
   assert.deepEqual(deskSourceIds("petrochemical", sources), ["web-ccfa-news", "rss-bbc-chinese"]);
-  assert.deepEqual(deskSourceIds("ransomware-monitor", sources), ["rss-unit42"]);
+  assert.deepEqual(deskSourceIds("ransomware-monitor", sources), ["rss-unit42", "ext-ransomware-intel"]);
   assert.deepEqual(deskSourceIds("general", sources), []);
 });

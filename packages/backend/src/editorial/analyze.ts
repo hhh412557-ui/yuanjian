@@ -82,8 +82,8 @@ export const ScoreSchema = z.object({ attentionScore: z.coerce.number().int().mi
 // 专用评分档（定制信源）
 
 /** 档位路由在 scoring-route.ts（那里只依赖行业相关性档，能脱离管线单独被测）。 */
-export { scoringProfileOf } from "./scoring-route.ts";
-import { scoringProfileOf } from "./scoring-route.ts";
+export { scoringProfileOf, RANSOMWARE_TAG } from "./scoring-route.ts";
+import { RANSOMWARE_TAG, scoringProfileOf } from "./scoring-route.ts";
 
 /** 专用档的系统提示词（industry/prompts/score-*.md）；通用档为 null，走 selection-score.md。 */
 const DOMAIN_SYSTEM: Partial<Record<ScoringProfileKey, string>> = {
@@ -602,6 +602,13 @@ export function normalizeAnalysis(run: AnalysisRun) {
   for (const s of subjects) {
     const display = ENTITIES[s]?.displayTag;
     if (display && !tags.includes(display)) tags.push(display);
+  }
+  // 勒索档跑过专用提示词，说明路由已按标题/摘要判过这一条是勒索口径；模型在结构步漏打标签时，
+  // 它既没有全站精选的座位（上面 selected 恒 false），又进不去勒索板块——直接掉黑洞。所以在
+  // 分析结果里补上标签：板块靠标签取数（topics.json 的 listed 主题），发布投影顺着带出去。
+  // 只对本档生效：同源的普通漏洞/系统更新文章路由到通用档，不会被标成勒索。
+  if (run.scores?.profile === "ransomware-monitor" && relevance === "pass" && !tags.includes(RANSOMWARE_TAG)) {
+    tags.push(RANSOMWARE_TAG);
   }
   return {
     relevance,
