@@ -247,6 +247,8 @@ export interface AdminItemFeedbackBucket {
 }
 
 export interface AdminItemFeedbackRow {
+  /** 票行自己的 id：同一条目可以被多个人投票，表格与导出都以它为一行。 */
+  id: number;
   article_id: string;
   title: string;
   source_name: string;

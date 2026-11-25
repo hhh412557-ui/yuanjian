@@ -72,7 +72,7 @@ export async function itemFeedbackStats(): Promise<AdminItemFeedback> {
       WHERE p.visibility <> 'withdrawn' AND f.vote = 'not_useful'
       GROUP BY f.reason_code ORDER BY count DESC`,
     sql<Array<AdminItemFeedbackRow & { topic_slug: string | null }>>`
-      SELECT f.article_id, p.title, s.name AS source_name, f.topic_slug, f.vote, f.reason_code, f.note,
+      SELECT f.id, f.article_id, p.title, s.name AS source_name, f.topic_slug, f.vote, f.reason_code, f.note,
         p.score, p.domain_score, p.score_profile, f.created_at, f.updated_at
       FROM item_feedback f JOIN publications p ON p.article_id = f.article_id
       JOIN sources s ON s.id = p.source_id
@@ -88,7 +88,8 @@ export async function itemFeedbackStats(): Promise<AdminItemFeedback> {
     by_profile: byProfile.map((row) => withRate(row)),
     by_score: byScore.map((row) => withRate(row)).sort((a, b) => (order.get(a.bucket) ?? 99) - (order.get(b.bucket) ?? 99)),
     reasons,
-    recent: recent.map((row) => ({ ...row, source_name: publicSourceName(row.source_name) })),
+    // bigserial 在 postgres.js 里是字符串：契约与表格都用数字，这里一次转好。
+    recent: recent.map((row) => ({ ...row, id: Number(row.id), source_name: publicSourceName(row.source_name) })),
     exportable: total.total,
   };
 }
@@ -102,7 +103,7 @@ interface GoldRow {
   gold: { decision: "select" | "reject" };
   /** 供人复核：此刻的分与读者写下的原因（eval 不读这两个键）。 */
   current: { score: number | null; domainScore: number | null; scoreProfile: string | null };
-  feedback: { reasonCode: string | null; note: string | null; topicSlug: string | null; at: string };
+  feedback: { articleId: string; feedbackId: number; reasonCode: string | null; note: string | null; topicSlug: string | null; at: string };
 }
 
 /**
@@ -110,15 +111,18 @@ interface GoldRow {
  * 有用 → `select`, 没用 → `reject`; `samplingContext.samplingStratum` carries the reason, so a run can
  * be read by 「与业务无关」 versus 「摘要或分类不准」. 没写原因的踩也导出（stratun 记 not_useful），
  * 由复核的人决定要不要用。
+ *
+ * `caseId` 必须一行一个：同一条目可能有多个人投不同的票，若拿 article_id 当 caseId，导入
+ * SelectBench 时会撞 `(run_id, model, case_id)` 唯一键而丢行。票行的 id 拼进去才是唯一样本。
  */
 export async function exportItemFeedbackJsonl(): Promise<{ filename: string; lines: string }> {
   const rows = await sql<Array<{
-    article_id: string; vote: "useful" | "not_useful"; reason_code: string | null; note: string | null; topic_slug: string | null; updated_at: Date;
+    id: number; article_id: string; vote: "useful" | "not_useful"; reason_code: string | null; note: string | null; topic_slug: string | null; updated_at: Date;
     title: string; original_title: string | null; summary: string | null; published_at: Date | null;
     score: number | null; domain_score: number | null; score_profile: string | null;
     source_kind: string; source_tier: string; first_party: boolean; source_name: string;
   }>>`
-    SELECT f.article_id, f.vote, f.reason_code, f.note, f.topic_slug, f.updated_at,
+    SELECT f.id, f.article_id, f.vote, f.reason_code, f.note, f.topic_slug, f.updated_at,
       p.title, p.original_title, p.summary, p.published_at, p.score, p.domain_score, p.score_profile,
       s.kind AS source_kind, s.tier AS source_tier, (s.tier = 'T1') AS first_party, s.name AS source_name
     FROM item_feedback f JOIN publications p ON p.article_id = f.article_id
@@ -126,8 +130,9 @@ export async function exportItemFeedbackJsonl(): Promise<{ filename: string; lin
     WHERE p.visibility <> 'withdrawn'
     ORDER BY f.updated_at DESC, f.id DESC`;
   const lines = rows.map((row) => {
+    const feedbackId = Number(row.id);
     const gold: GoldRow = {
-      caseId: row.article_id,
+      caseId: `${row.article_id}#fb-${feedbackId}`,
       material: {
         title: row.title,
         originalTitle: row.original_title,
@@ -145,7 +150,7 @@ export async function exportItemFeedbackJsonl(): Promise<{ filename: string; lin
         domainScore: row.domain_score === null ? null : Number(row.domain_score),
         scoreProfile: row.score_profile,
       },
-      feedback: { reasonCode: row.reason_code, note: row.note, topicSlug: row.topic_slug, at: row.updated_at.toISOString() },
+      feedback: { articleId: row.article_id, feedbackId, reasonCode: row.reason_code, note: row.note, topicSlug: row.topic_slug, at: row.updated_at.toISOString() },
     };
     return JSON.stringify(gold);
   });

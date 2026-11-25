@@ -252,7 +252,7 @@ function ItemFeedbackView({ data }: { data: AdminItemFeedback }) {
       <Card title="最近的「没用」">
         <DataTable
           rows={recent}
-          rowKey={(r) => r.article_id}
+          rowKey={(r) => String(r.id)}
           empty="还没有踩"
           columns={[
             { key: "title", label: "条目", render: (r) => <a className="hover:text-accent" href={`/items/${r.article_id}`} target="_blank" rel="noreferrer">{r.title}</a> },

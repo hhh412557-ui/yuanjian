@@ -6,8 +6,11 @@ import { ItemFeedbackRejected, submitItemFeedback } from "@yuanjian/backend/site
 import { sendProblem } from "../http/respond.ts";
 
 /** 只在类型对的时候取值：一个 null 的票是「取消」，一个 undefined 的票是坏请求，两者不能混。 */
-function text(value: unknown): string | null | undefined {
-  return value === null || value === undefined ? (value as null | undefined) : typeof value === "string" ? value : undefined;
+function text(value: unknown, field: string): string | null | undefined {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return value;
+  // 数字/对象不是「没写」：静默当成 undefined 会让一次错请求看起来像成功。
+  throw new ItemFeedbackRejected(400, "invalid_request", `${field} 必须是字符串。`);
 }
 
 export function registerItemFeedback(app: FastifyInstance) {
@@ -23,9 +26,9 @@ export function registerItemFeedback(app: FastifyInstance) {
         id: (req.params as { id: string }).id,
         voterId: typeof b.voterId === "string" ? b.voterId : "",
         vote,
-        reasonCode: text(b.reasonCode),
-        note: text(b.note),
-        topicSlug: text(b.topicSlug),
+        reasonCode: text(b.reasonCode, "reasonCode"),
+        note: text(b.note, "note"),
+        topicSlug: text(b.topicSlug, "topicSlug"),
         ip: String(req.headers["x-real-ip"] ?? req.ip ?? ""),
       });
       return reply.header("Cache-Control", "no-store").send(state);

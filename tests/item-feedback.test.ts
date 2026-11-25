@@ -151,6 +151,23 @@ test("同一来源一分钟内刷过 30 次就被挡住，且没写进库", asyn
   assert.equal((await rowsOf(id)).length, 30, "被挡住的那次没有落库");
 });
 
+test("同一条目的两张反向票各占一行样本，caseId 唯一", async () => {
+  const id = await publish("pair");
+  await vote(id, "useful", { voterId: `pa-${T}`, ip: "203.0.113.41" });
+  await vote(id, "not_useful", { voterId: `pb-${T}`, reasonCode: "outdated", ip: "203.0.113.42" });
+
+  const { lines } = await exportItemFeedbackJsonl();
+  const rows = lines.trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>)
+    .filter((row) => row.feedback.articleId === id);
+  assert.equal(rows.length, 2, "两个人的票都在样本里");
+  assert.equal(new Set(rows.map((row) => row.caseId)).size, 2, "caseId 相撞会在 SelectBench 丢行");
+  assert.deepEqual(rows.map((row) => row.gold.decision).sort(), ["reject", "select"]);
+  // 行号也带上：同一条目能追回是哪一张票写下的样本。
+  const feedbackIds = rows.map((row) => row.feedback.feedbackId);
+  assert.equal(new Set(feedbackIds).size, 2);
+  for (const row of rows) assert.equal(row.caseId, `${id}#fb-${row.feedback.feedbackId}`);
+});
+
 test("接口层：POST /api/site/items/:id/feedback 分得清不存在、坏请求与成交", async () => {
   const Fastify = (await import("fastify")).default;
   const { registerItemFeedback } = await import("../apps/api/src/routes/item-feedback.ts");
@@ -169,6 +186,16 @@ test("接口层：POST /api/site/items/:id/feedback 分得清不存在、坏请�
   const invalid = await post({ voterId: `route-${T}` }, live);
   assert.equal(invalid.statusCode, 400);
   assert.equal(invalid.json().code, "invalid_request");
+
+  // 数字/对象不是「没写」：静默当成 undefined 会让一次错请求看起来像成功。
+  const badReason = await post({ voterId: `route-${T}`, vote: "not_useful", reasonCode: 42 }, live);
+  assert.equal(badReason.statusCode, 400);
+  assert.equal(badReason.json().code, "invalid_request");
+  const badNote = await post({ voterId: `route-${T}`, vote: "not_useful", note: { text: "摘要不准" } }, live);
+  assert.equal(badNote.statusCode, 400);
+  const badTopic = await post({ voterId: `route-${T}`, vote: "useful", topicSlug: ["openai"] }, live);
+  assert.equal(badTopic.statusCode, 400);
+  assert.equal((await rowsOf(live)).length, 0, "坏类型一行都没落");
 
   const ok = await post({ voterId: `route-${T}`, vote: "not_useful", reasonCode: "outdated", topicSlug: "openai" }, live);
   assert.equal(ok.statusCode, 200);

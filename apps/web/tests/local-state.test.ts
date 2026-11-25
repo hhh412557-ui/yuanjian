@@ -128,11 +128,29 @@ test("one browser keeps one voter id and remembers the vote across a reload", as
   assert.equal(reopened.itemVoterId(), voter, "取消投票不换身份");
 });
 
-test("a browser that refuses storage does not pretend a vote was cast", async () => {
-  const { state } = await reader();
+test("a browser that refuses storage cannot identify the voter or persist a vote", async () => {
+  const { state, values } = await reader();
   window.localStorage.getItem = () => { throw new Error("blocked"); };
   window.localStorage.setItem = () => { throw new Error("quota"); };
   assert.equal(state.itemVoterId(), "", "存不住标识就不投票");
   state.saveItemVote("item-2", { vote: "useful", reasonCode: null, note: null, at: "2026-11-25T09:00:00.000Z" });
-  assert.equal(state.getItemVote("item-2"), null);
+  assert.equal(values.get(state.KEYS.itemVotes) ?? null, null, "一行都没写进 storage");
+  assert.equal(state.getItemVote("item-2")?.vote, "useful", "只在这个标签页的内存里");
+});
+
+test("a vote the browser cannot persist still shows what the server stored", async () => {
+  const { state } = await reader();
+  const voter = state.itemVoterId(); // 标识读得出来（本页照常能投）
+  state.saveItemVote("item-3", { vote: "useful", reasonCode: null, note: null, at: "2026-11-25T09:00:00.000Z" });
+
+  // 配额满：之后每次写入都失败，但服务端已经收下了这次改票。
+  window.localStorage.setItem = () => { throw new Error("quota"); };
+  state.saveItemVote("item-3", { vote: "not_useful", reasonCode: "outdated", note: null, at: "2026-11-25T09:05:00.000Z" });
+  assert.equal(state.getItemVote("item-3")?.vote, "not_useful", "不能停在旧票上");
+  assert.equal(state.getItemVote("item-3")?.reasonCode, "outdated");
+  assert.equal(state.itemVoterId(), voter);
+
+  // 取消也一样：写不进去也不能把界面卡回旧态。
+  state.saveItemVote("item-3", null);
+  assert.equal(state.getItemVote("item-3"), null);
 });

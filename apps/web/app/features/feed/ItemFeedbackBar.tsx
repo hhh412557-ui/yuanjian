@@ -59,7 +59,8 @@ export function ItemFeedbackBar({ id, compact = false, className = "" }: ItemFee
         return;
       }
       const state = (await res.json()) as ItemFeedbackState;
-      // 以接口回写的状态为准：切票时原因与备注会被服务端清掉，这里跟着清。
+      // 以接口回写的状态为准：切票时原因与备注会被服务端清掉，这里跟着清。存不进浏览器
+      // （配额满/隐私模式）也照样更新本页的显示——票已经在服务端，界面不能停在旧态。
       saveItemVote(id, state.vote ? { vote: state.vote, reasonCode: state.reasonCode, note: state.note, at: new Date().toISOString() } : null);
       setDraft(null);
     } catch {

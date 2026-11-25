@@ -444,22 +444,33 @@ function getItemVotes(): Record<string, LocalItemVote> {
   });
 }
 
+/** 存不进 localStorage 的票（配额满、隐私模式）：这个标签页里照常显示，刷新才丢回显。 */
+const unpersistedVotes = new Map<string, LocalItemVote | null>();
+
 export function getItemVote(id: string): LocalItemVote | null {
+  if (unpersistedVotes.has(id)) return unpersistedVotes.get(id) ?? null;
   return getItemVotes()[id] ?? null;
 }
 
-/** Stores what the api echoed, or forgets the item for null; the oldest entries fall off at the cap. */
+/**
+ * Stores what the api echoed, or forgets the item for null; the oldest entries fall off at the cap.
+ * A write that storage refuses still updates this tab's in-memory state: the vote is on the server,
+ * so the buttons must show it; only a reload loses the echo, never the vote itself.
+ */
 export function saveItemVote(id: string, vote: LocalItemVote | null) {
   if (!ID_PATTERN.test(id)) return;
   editLocalData(() => {
     const votes = { ...getItemVotes() };
     delete votes[id];
+    let saved: boolean;
     if (vote) {
       const kept = Object.entries(votes).slice(-(VOTE_LIMIT - 1));
-      writeRaw(KEYS.itemVotes, JSON.stringify(Object.fromEntries([...kept, [id, vote]])));
+      saved = writeRaw(KEYS.itemVotes, JSON.stringify(Object.fromEntries([...kept, [id, vote]])));
     } else {
-      writeRaw(KEYS.itemVotes, Object.keys(votes).length ? JSON.stringify(votes) : null);
+      saved = writeRaw(KEYS.itemVotes, Object.keys(votes).length ? JSON.stringify(votes) : null);
     }
+    if (saved) unpersistedVotes.delete(id);
+    else unpersistedVotes.set(id, vote);
     invalidate(KEYS.itemVotes);
   });
 }
