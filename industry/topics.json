@@ -410,6 +410,8 @@
       "tags": [
         "勒索情报"
       ],
+      "listed": true,
+      "desk": "ransomware-monitor",
       "definition": "关注勒索软件家族、攻击活动、受影响组织与相关事件进展。"
     },
     {

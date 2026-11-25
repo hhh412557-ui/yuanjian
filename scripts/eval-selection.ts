@@ -30,6 +30,7 @@ import {
 import { SCORING_PROFILES, isScoringProfile, type ScoringProfileKey } from "@yuanjian/industry/scoring-profiles";
 import { importSelectBenchRun } from "@yuanjian/backend/admin/selectbench";
 import { evalModels, pmap, positiveInt, safeReportNamePart, usageFor } from "./eval-tools.ts";
+import { confusion, decisionScore, metrics, predicted, sweepRows, type CaseJudgement } from "./eval-selection-core.ts";
 
 // Without options: the site's gold set (site.ts DEPLOYMENT.selectionGold), else the whole of .data/gold.jsonl
 // (up to 200 cases), swept over a wide range of thresholds.
@@ -161,28 +162,32 @@ for (const model of models) {
       return { r, out: null, receiptIds, error: String(error).slice(0, 200) };
     }
   });
-  let tp = 0, fp = 0, fn = 0, tn = 0, either = 0, errors = 0;
-  const mistakes: Array<Record<string, unknown>> = [];
-  for (const x of results) {
-    if (!x.out) { errors++; continue; }
-    const pred = x.out.selected ? "select" : "reject";
-    const gold = x.r.gold.decision;
-    if (gold === "either") { either++; continue; }
-    if (pred === "select" && gold === "select") tp++;
-    else if (pred === "select" && gold === "reject") { fp++; mistakes.push({ kind: "FP", title: x.r.material.title, score: x.out.score, reason: x.out.reasonZh, stratum: x.r.samplingContext?.samplingStratum ?? null }); }
-    else if (pred === "reject" && gold === "select") { fn++; mistakes.push({ kind: "FN", title: x.r.material.title, score: x.out.score, relevance: x.out.relevance, stratum: x.r.samplingContext?.samplingStratum ?? null }); }
-    else tn++;
-  }
+  // 专用档不写通用 score / selected（恒为 null / false），判定必须改用业务分；
+  // 通用档仍按 AI 分与它的 tier 门槛。两种口径的判定与统计都在 eval-selection-core.ts 里，可单测。
+  const isDomain = profile !== "general";
+  const judgements: CaseJudgement[] = results.map((x) => ({
+    judged: x.out ? { relevance: x.out.relevance, score: x.out.score, domainScore: x.out.domainScore } : null,
+    gold: x.r.gold.decision,
+    threshold: x.out?.threshold ?? 0,
+  }));
+  const tally = confusion(judgements, (row) => predicted(row.judged, row.threshold, isDomain));
+  const m = metrics(tally);
+  const mistakes: Array<Record<string, unknown>> = results.flatMap((x, i) => {
+    const j = judgements[i]!;
+    if (!j.judged || j.gold === "either") return [];
+    const hit = predicted(j.judged, j.threshold, isDomain);
+    const score = decisionScore(j.judged, isDomain);
+    const stratum = x.r.samplingContext?.samplingStratum ?? null;
+    if (hit && j.gold === "reject") return [{ kind: "FP", title: x.r.material.title, score, reason: x.out!.reasonZh, stratum }];
+    if (!hit && j.gold === "select") return [{ kind: "FN", title: x.r.material.title, score, relevance: x.out!.relevance, stratum }];
+    return [];
+  });
   const usage = await usageFor(results.flatMap((x) => x.receiptIds));
-  const precision = tp / Math.max(1, tp + fp);
-  const recall = tp / Math.max(1, tp + fn);
-  const f1 = (2 * precision * recall) / Math.max(1e-9, precision + recall);
   const summary = {
-    model, profile, n: sample.length, decisive: tp + fp + fn + tn, either, errors, tp, fp, fn, tn,
-    accuracy: +((tp + tn) / Math.max(1, tp + fp + fn + tn)).toFixed(3),
-    precision: +precision.toFixed(3), recall: +recall.toFixed(3), f1: +f1.toFixed(3),
-    selectedRate: +((tp + fp) / Math.max(1, tp + fp + fn + tn)).toFixed(3),
-    goldSelectRate: +((tp + fn) / Math.max(1, tp + fp + fn + tn)).toFixed(3),
+    model, profile, n: sample.length, decisive: m.decisive, either: tally.either, errors: tally.errors,
+    tp: tally.tp, fp: tally.fp, fn: tally.fn, tn: tally.tn,
+    accuracy: m.accuracy, precision: m.precision, recall: m.recall, f1: m.f1,
+    selectedRate: m.selectedRate, goldSelectRate: m.goldSelectRate,
     ...usage,
     wallSeconds: Math.round((Date.now() - started) / 1000),
   };
@@ -195,35 +200,29 @@ for (const model of models) {
     };
     console.log(`  axes ${profile}: ${domainProfile.axes.map((a) => `${a.key}=${meanOf(a.key)}`).join(" ")}`);
   }
-  // Threshold sweep on the raw attention score (selection rule = relevance pass && score >= t).
-  const sweep: Array<Record<string, number>> = [];
-  for (let t = sweepRange.from; t <= sweepRange.to; t += 2) {
-    let a = 0, b = 0, c = 0, d = 0;
-    for (const x of results) {
-      if (!x.out || x.r.gold.decision === "either") continue;
-      const pred = x.out.relevance === "pass" && x.out.score !== null && x.out.score >= t;
-      const g = x.r.gold.decision === "select";
-      if (pred && g) a++; else if (pred) b++; else if (g) c++; else d++;
-    }
-    const P = a / Math.max(1, a + b), R = a / Math.max(1, a + c);
-    sweep.push({ t, acc: +((a + d) / Math.max(1, a + b + c + d)).toFixed(3), P: +P.toFixed(3), R: +R.toFixed(3), F1: +((2 * P * R) / Math.max(1e-9, P + R)).toFixed(3), sel: +((a + b) / Math.max(1, a + b + c + d)).toFixed(3) });
-  }
+  // Threshold sweep on the same decision score (selection rule = relevance pass && score >= t).
+  const sweep = sweepRows(judgements, sweepRange.from, sweepRange.to, isDomain);
   console.log(sweep.map((s) => `  t=${s.t} acc=${s.acc} P=${s.P} R=${s.R} F1=${s.F1} sel=${s.sel}`).join("\n"));
-  const cases = results.map((x) => ({
-    caseId: x.r.caseId,
-    title: x.r.material.title,
-    stratum: x.r.samplingContext?.samplingStratum ?? null,
-    gold: x.r.gold.decision,
-    decision: x.out ? (x.out.selected ? "select" : "reject") : null,
-    score: x.out?.score ?? null,
-    itemType: x.out?.itemType ?? null,
-    axes: x.out?.scoreAxes ?? null,
-    relevance: x.out?.relevance ?? null,
-    category: x.out?.category ?? null,
-    reason: x.out?.reasonZh ?? null,
-    receiptId: x.receiptIds[0] ?? null,
-    error: x.error,
-  }));
+  // `decision` / `score` 与上面的统计同一口径：专用档看业务分，通用档看 AI 分。写回 selected / score
+  // 会让专用档每一条都显示 reject、score 全空（SelectBench 里读起来全是误判）。
+  const cases = results.map((x, i) => {
+    const j = judgements[i]!.judged;
+    return {
+      caseId: x.r.caseId,
+      title: x.r.material.title,
+      stratum: x.r.samplingContext?.samplingStratum ?? null,
+      gold: x.r.gold.decision,
+      decision: j ? (predicted(j, judgements[i]!.threshold, isDomain) ? "select" : "reject") : null,
+      score: j ? decisionScore(j, isDomain) : null,
+      itemType: x.out?.itemType ?? null,
+      axes: x.out?.scoreAxes ?? null,
+      relevance: x.out?.relevance ?? null,
+      category: x.out?.category ?? null,
+      reason: x.out?.reasonZh ?? null,
+      receiptId: x.receiptIds[0] ?? null,
+      error: x.error,
+    };
+  });
   report[model] = { summary, sweep, mistakes, cases };
 }
 const outDir = path.join(REPO_ROOT, ".data/eval");

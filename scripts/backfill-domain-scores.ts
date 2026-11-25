@@ -11,7 +11,9 @@
 //   node --env-file=.env scripts/backfill-domain-scores.ts --profile customs-compliance --dry-run
 //   node --env-file=.env scripts/backfill-domain-scores.ts --profile customs-compliance --limit 50 --sleep 1200
 //
-// --limit   how many articles this pass takes (default 20; run it again for the next batch)
+// --limit   how many articles of this desk this pass takes (default 20; run it again for the next batch).
+//           The scan pages past the articles that turn out not to belong to the desk, so a page of
+//           off-topic pieces from a mixed source never leaves this pass empty-handed.
 // --sleep   milliseconds between articles, so a paid endpoint is not hammered (default 800)
 // --dry-run what would be scored, no model calls, no writes
 // --rescore include articles that already carry a score for this desk (re-judge after a prompt change)
@@ -68,20 +70,64 @@ interface Candidate {
   title: string;
 }
 
-const rows = await sql<Candidate[]>`
-  SELECT a.id AS analysis_id, a.article_id, a.score AS old_score,
-         a.domain_score AS old_domain, a.score_profile AS old_profile, ar.title
-  FROM articles ar
-  JOIN LATERAL (
-    SELECT id, article_id, score, domain_score, score_profile
-    FROM analyses WHERE article_id = ar.id ORDER BY input_revision DESC, id DESC LIMIT 1
-  ) a ON TRUE
-  WHERE ar.source_id IN ${sql(sourceIds)}
-    ${rescore ? sql`` : sql`AND (a.domain_score IS NULL OR a.score_profile IS DISTINCT FROM ${profile})`}
-  ORDER BY ar.timeline_at DESC
-  LIMIT ${limit}`;
+interface Scanned extends Candidate {
+  excerpt: string | null;
+  source_id: string;
+  tags: string[] | null;
+  timeline_at: Date;
+}
 
-console.log(`${profile}: ${sourceIds.length} sources, ${rows.length} article(s) this pass${dryRun ? " (dry run)" : ""}`);
+/** One page of the scan: newest first, ties broken by id so the cursor cannot repeat a row. */
+function scanPage(cursor: { at: Date; id: string } | null): Promise<Scanned[]> {
+  return sql<Scanned[]>`
+    SELECT a.id AS analysis_id, ar.id AS article_id, a.score AS old_score,
+           a.domain_score AS old_domain, a.score_profile AS old_profile,
+           ar.title, ar.excerpt, ar.source_id, s.tags, ar.timeline_at
+    FROM articles ar
+    JOIN sources s ON s.id = ar.source_id
+    JOIN LATERAL (
+      SELECT id, score, domain_score, score_profile
+      FROM analyses WHERE article_id = ar.id ORDER BY input_revision DESC, id DESC LIMIT 1
+    ) a ON TRUE
+    WHERE ar.source_id IN ${sql(sourceIds)}
+      ${rescore ? sql`` : sql`AND (a.domain_score IS NULL OR a.score_profile IS DISTINCT FROM ${profile})`}
+      ${cursor
+        ? sql`AND (ar.timeline_at < ${cursor.at} OR (ar.timeline_at = ${cursor.at} AND ar.id < ${cursor.id}))`
+        : sql``}
+    ORDER BY ar.timeline_at DESC, ar.id DESC
+    LIMIT ${batchSize}`;
+}
+
+// 候选集不能只看 `LIMIT --limit`：混合源里有大量条目会回落到通用档（BBC 的国际新闻、发改委的
+// 非石化公告），一篇都不命中的话这一页整体被跳过，再跑一次还是同一页——永远卡在原地。所以按
+// (timeline_at, id) 游标一页页往下扫，直到**真正属于本档**的条目凑满 --limit 或表扫完为止。
+// 档位判定用扫描行自己的 title / excerpt / tags（与 loadAnalyzeInput 读到的是同一批列），
+// 免得为了筛掉不相关的条目先把每一篇的正文都读出来。
+const batchSize = Math.min(Math.max(limit * 4, 50), 500);
+const candidates: Candidate[] = [];
+let scanned = 0;
+let cursor: { at: Date; id: string } | null = null;
+while (candidates.length < limit) {
+  const batch = await scanPage(cursor);
+  if (!batch.length) break;
+  scanned += batch.length;
+  for (const row of batch) {
+    const routed = scoringProfileOf({
+      title: row.title,
+      excerpt: row.excerpt,
+      source: { id: row.source_id, tags: row.tags ?? [] },
+    });
+    if (routed !== profile) continue;
+    candidates.push(row);
+    if (candidates.length >= limit) break;
+  }
+  const last = batch[batch.length - 1]!;
+  cursor = { at: last.timeline_at, id: last.article_id };
+  if (batch.length < batchSize) break;
+}
+
+const rows = candidates;
+console.log(`${profile}: ${sourceIds.length} sources, 扫过 ${scanned} 篇，本档候选 ${rows.length} 篇${dryRun ? "（dry run）" : ""}`);
 if (rows.length) console.log(`  two score calls each → about ${rows.length * 2} paid requests`);
 
 let scored = 0;

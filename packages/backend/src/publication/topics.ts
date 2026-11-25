@@ -5,8 +5,12 @@
 // appear in the Chinese or the original title; a source-bound topic takes only that one source's reports,
 // ignoring tags and titles, and lists every listed report of that source rather than the selected set —
 // such a topic is a partner-fed board whose whole content is curated outside, so nothing waits for the
-// scorer's threshold. Every other topic lists the selected set, one report per fact, as v1 and RSS do.
+// scorer's threshold. A listed tag topic (`listed: true`, 勒索情报) works the same way for the same
+// reason, except that its membership is still the tag: its desk keeps no seat in the site's selection
+// (analyze.ts), so screening by the selected set would empty the board. Every other topic lists the
+// selected set, one report per fact, as v1 and RSS do.
 import type { CategoryKey } from "@yuanjian/contracts/taxonomy";
+import { isScoringProfile } from "@yuanjian/industry/scoring-profiles";
 import type {
   Brand, TopicGroup, TopicGroupKey, TopicLink, TopicPage, TopicSummary, TopicsResponse,
 } from "@yuanjian/contracts/site";
@@ -41,6 +45,17 @@ export interface Topic {
   relevance: string | null;
   /** Tags that put a report in the topic: a company's subject tag, a direction's or a form's tags. */
   tags: string[];
+  /**
+   * 列出「收录」而非「精选」的标签主题（勒索情报）：专用档不写通用分、也不坐全站精选的座位，
+   * 照精选口径筛会一条都不剩；板块本身就是那批信源的全部公开条目。
+   */
+  listed: boolean;
+  /**
+   * 该主题的条目按哪个专用档的业务分排序。通用 `score` 在专用档上恒为 null，用它排等于不排；
+   * 所以排序键只能是本档的 `domain_score`。标签主题（非信源绑定）没有行业相关性档，排名也就
+   * 不能借用行业价值分。
+   */
+  desk: string | null;
   /** Companies: a title naming the company by any of its names (a PostgreSQL regular expression). */
   pattern: string | null;
   /** Companies: what a whole search query may call it. */
@@ -50,7 +65,8 @@ export interface Topic {
 interface TopicFile {
   groups: TopicGroup[];
   topics: Array<{
-    slug: string; name: string; group: TopicGroupKey; entityId?: string; sourceId?: string; sourceIds?: string[]; relevance?: string; aliases?: string[]; tags?: string[]; definition: string;
+    slug: string; name: string; group: TopicGroupKey; entityId?: string; sourceId?: string; sourceIds?: string[]; relevance?: string;
+    listed?: boolean; desk?: string; aliases?: string[]; tags?: string[]; definition: string;
   }>;
 }
 
@@ -72,6 +88,10 @@ export const TOPICS: Topic[] = file.topics.map((t) => {
   if (t.relevance !== undefined && !isIndustryProfile(t.relevance)) {
     throw new Error(`industry/topics.json: 主题 ${t.slug} 的相关性档未登记：${t.relevance}`);
   }
+  // 排序键写错档名，页面只会静默按时间排（没有一条命中 profile），所以在这里就报出来。
+  if (t.desk !== undefined && !isScoringProfile(t.desk)) {
+    throw new Error(`industry/topics.json: 主题 ${t.slug} 的评分档未登记：${t.desk}`);
+  }
   return {
     slug: t.slug,
     name: t.name,
@@ -81,6 +101,8 @@ export const TOPICS: Topic[] = file.topics.map((t) => {
     sourceIds: t.sourceIds ?? (t.sourceId ? [t.sourceId] : []),
     relevance: t.relevance ?? null,
     tags: t.entityId ? [`entity:${t.entityId}`] : (t.tags ?? []),
+    listed: t.listed === true,
+    desk: t.desk ?? null,
     pattern: t.entityId ? titlePattern(t.name, t.entityId) : null,
     aliases: t.entityId ? [t.slug, t.name, ...nameParts(t.name), ...(t.aliases ?? [])] : [],
   };
@@ -124,16 +146,19 @@ function topicMatch(
 
 /**
  * The topics report `p` belongs to at `now`, in topic order. A source-bound topic takes every listed
- * report of its source; every other topic takes the seated (selected) reports whose tags meet the
- * topic's — and, for a company, whose title names it or that are the report's only subject company.
+ * report of its source; a listed tag topic takes every listed report carrying its tag (its desk keeps
+ * no seat in the site's selection at all, see analyze.ts); every other topic takes the seated
+ * (selected) reports whose tags meet the topic's — and, for a company, whose title names it or that
+ * are the report's only subject company.
  */
 export function topicMembership(topics: Topic[] = TOPICS, now: Date = new Date()) {
   const rows = topics.map((t) => ({
-    slug: t.slug, tags: t.tags, pattern: t.pattern, source_ids: t.sourceIds, relevance: t.relevance, position: position(t.slug),
+    slug: t.slug, tags: t.tags, pattern: t.pattern, source_ids: t.sourceIds, relevance: t.relevance,
+    listed: t.listed, position: position(t.slug),
   }));
   return sql`ARRAY(
-    SELECT t.slug FROM jsonb_to_recordset(${sql.json(rows)}::jsonb) AS t(slug text, tags text[], pattern text, source_ids text[], relevance text, position int)
-    WHERE (CASE WHEN cardinality(t.source_ids) > 0 THEN ${listedCondition(now)} ELSE ${seatedCondition(now)} END)
+    SELECT t.slug FROM jsonb_to_recordset(${sql.json(rows)}::jsonb) AS t(slug text, tags text[], pattern text, source_ids text[], relevance text, listed boolean, position int)
+    WHERE (CASE WHEN cardinality(t.source_ids) > 0 OR t.listed THEN ${listedCondition(now)} ELSE ${seatedCondition(now)} END)
       AND ${topicMatch(sql`t.tags`, sql`t.pattern`, sql`t.source_ids`, sql`t.relevance`)}
     ORDER BY t.position)`;
 }
@@ -144,9 +169,9 @@ function inTopic(t: Topic) {
   return topicMatch(sql`${t.tags}::text[]`, pattern, sql`${t.sourceIds}::text[]`, sql`${t.relevance}::text`);
 }
 
-/** What topic `t`'s own page lists at `now`: its seated reports, or a source-bound topic's whole listed set. */
+/** What topic `t`'s own page lists at `now`: its seated reports, or a listed topic's whole listed set. */
 function topicEntry(t: Topic, now: Date) {
-  return sql`${t.sourceIds.length === 0 ? seatedCondition(now) : listedCondition(now)} AND ${inTopic(t)}`;
+  return sql`${t.sourceIds.length === 0 && !t.listed ? seatedCondition(now) : listedCondition(now)} AND ${inTopic(t)}`;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -168,6 +193,9 @@ export interface TopicMember {
   category: CategoryKey | null;
   tags: string[];
   score: number | null;
+  /** 专用档的业务分与档名：列出型板块（勒索）的排序键，也是页面上显示的那个分。 */
+  domainScore: number | null;
+  scoreProfile: string | null;
   publishedAt: Date | null;
   /** Its source is a first-party one. */
   firstParty: boolean;
@@ -195,6 +223,8 @@ interface SeatRow {
   fact_published_at: Date | null;
   tags: string[];
   score: number | null;
+  domain_score: number | null;
+  score_profile: string | null;
   first_party: boolean;
   category: CategoryKey | null;
   fact_id: number | null;
@@ -217,21 +247,25 @@ interface TopicIndex {
 /**
  * The full index or a bounded set of its candidates, with their current content and membership. The rows
  * are the seated reports, plus — so a partner-fed board can list them — the listed reports of every
- * source-bound topic in `topics`.
+ * source-bound topic in `topics`, and of every listed tag topic (勒索情报) by its own tags.
  */
 async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): Promise<TopicMember[]> {
   const bound = [...new Set(topics.flatMap((t) => t.sourceIds))];
+  // 列出型标签主题（勒索）按标签选条目：它们的信源集合就是「带这个标签的源」，而条目归属仍由
+  // topicMembership 的标签匹配决定，这里只是把候选集放宽到同一批标签，别漏掉。
+  const listedTags = [...new Set(topics.filter((t) => t.listed).flatMap((t) => t.tags))];
   const rows = await sql<SeatRow[]>`
     WITH seats AS (
       SELECT p.article_id AS id, p.source_id, p.timeline_at AS at, coalesce(p.visible_after, p.timeline_at) AS released, p.title, p.score, (s.tier = 'T1') AS first_party,
-        p.category, p.original_title, p.published_at, p.tags, p.fact_id,
+        p.category, p.original_title, p.published_at, p.tags, p.fact_id, p.domain_score, p.score_profile,
         f.subject AS fact_subject, f.action AS fact_action, f.occurred_at AS fact_occurred_at, a.output->>'scope' AS scope,
         st.public_id::text AS story, ${topicMembership(topics, now)} AS topics
       FROM publications p JOIN sources s ON s.id = p.source_id
       LEFT JOIN facts f ON f.id = p.fact_id
       LEFT JOIN analyses a ON a.id = p.analysis_id
       LEFT JOIN stories st ON st.id = p.story_id AND st.merged_into IS NULL
-      WHERE (${seatedCondition(now)}${bound.length ? sql` OR (p.source_id = ANY(${bound}::text[]) AND ${listedCondition(now)})` : sql``})
+      WHERE (${seatedCondition(now)}${bound.length ? sql` OR (p.source_id = ANY(${bound}::text[]) AND ${listedCondition(now)})` : sql``}${
+        listedTags.length ? sql` OR (p.tags && ${listedTags}::text[] AND ${listedCondition(now)})` : sql``})
         ${ids ? sql`AND p.article_id = ANY(${[...new Set(ids)]}::text[])` : sql``}
     ), dates AS (
       SELECT p.fact_id, min(coalesce(p.published_at, p.timeline_at)) AS fact_published_at
@@ -243,7 +277,8 @@ async function readSeats(now: Date, ids?: string[], topics: Topic[] = TOPICS): P
     ORDER BY seats.at DESC, seats.id DESC`;
   return rows.map((r) => ({
     id: r.id, sourceId: r.source_id, at: r.at, released: r.released, title: r.title, topics: r.topics,
-    score: r.score, firstParty: r.first_party, category: r.category, factId: r.fact_id, story: r.story,
+    score: r.score, domainScore: r.domain_score, scoreProfile: r.score_profile,
+    firstParty: r.first_party, category: r.category, factId: r.fact_id, story: r.story,
     originalTitle: r.original_title, publishedAt: r.published_at, factPublishedAt: r.fact_published_at, tags: r.tags,
     factSubject: r.fact_subject, factAction: r.fact_action, factOccurredAt: r.fact_occurred_at, scope: r.scope,
   }));
@@ -318,6 +353,30 @@ function interleaveByOrigin<T>(items: T[], origin: (item: T) => { family: string
 const seatOrigin = (m: TopicMember) => ({ family: sourceFamily(m.sourceId), day: beijingDay.format(m.at) });
 const rowOrigin = (r: ItemRow) => ({ family: sourceFamily(r.source_id), day: beijingDay.format(r.timeline_at) });
 
+/**
+ * 列出型板块的排序键：北京日 DESC → 本档业务分 DESC（NULLS LAST）→ 时间 DESC → id DESC。
+ *
+ * 与页面查询（loadTopicPage 的 ORDER BY）逐字对齐——索引决定「哪些条目进这一页」，页面查询决定
+ * 「这一页怎么摆」，两处口径不一致时翻页会出现重复或漏条。只认本档的 domain_score：别的档的分、
+ * 通用分（这类源上恒为 null）都不参与，没回填的先按时间排在该日末尾。
+ */
+function deskOrder(desk: string) {
+  return (a: TopicMember, b: TopicMember): number => {
+    const dayA = beijingDay.format(a.at);
+    const dayB = beijingDay.format(b.at);
+    if (dayA !== dayB) return dayA < dayB ? 1 : -1;
+    const sa = a.scoreProfile === desk ? a.domainScore : null;
+    const sb = b.scoreProfile === desk ? b.domainScore : null;
+    if (sa !== sb) {
+      if (sa === null) return 1;
+      if (sb === null) return -1;
+      return sb - sa;
+    }
+    if (+a.at !== +b.at) return +b.at - +a.at;
+    return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+  };
+}
+
 async function readIndex(now: Date): Promise<TopicIndex> {
   const members = (await readSeats(now)).filter((seat) => seat.topics.length > 0);
   const bySlug = new Map(TOPICS.map((t) => [t.slug, [] as TopicMember[]]));
@@ -326,6 +385,11 @@ async function readIndex(now: Date): Promise<TopicIndex> {
     if (!MULTI_SOURCE_TOPICS.has(t.slug)) continue;
     const list = bySlug.get(t.slug);
     if (list) bySlug.set(t.slug, interleaveByOrigin(list, seatOrigin));
+  }
+  // 列出型板块按本档业务分排：通用分在这类源上恒为 null，按时间排等于把最该看的埋在当天末尾。
+  for (const t of TOPICS) {
+    const list = bySlug.get(t.slug);
+    if (list && t.desk) list.sort(deskOrder(t.desk));
   }
   const parts = serverModules().flatMap((m) => (m.topics?.page?.index ? [{ name: m.name, index: m.topics.page.index }] : []));
   return { at: now, bySlug, modules: new Map(await Promise.all(parts.map(async (p) => [p.name, await p.index(members, now)] as const))) };
@@ -447,8 +511,13 @@ export async function loadTopicPage(slug: string, page: number, now?: Date): Pro
     ids.length
       ? sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${topicEntry(topic, at)}
           ORDER BY date_trunc('day', p.timeline_at AT TIME ZONE 'Asia/Shanghai') DESC,
-            -- 定制主题按专用业务分排序；还没回填的条目退回确定性行业价值分，新旧数据无缝过渡。
-            ${topic.relevance ? sql`coalesce(p.domain_score, ${industryValueSql(topic.relevance)})` : sql`0::int`} DESC,
+            ${topic.desk
+              // 列出型板块（勒索）：只认本档的业务分，别的档与通用分一律不参与，没回填的排到当日末尾。
+              ? sql`(CASE WHEN p.score_profile = ${topic.desk} THEN p.domain_score END) DESC NULLS LAST,`
+              // 定制主题按专用业务分排序；还没回填的条目退回确定性行业价值分，新旧数据无缝过渡。
+              : topic.relevance
+                ? sql`coalesce(p.domain_score, ${industryValueSql(topic.relevance)}) DESC,`
+                : sql`0::int DESC,`}
             p.timeline_at DESC, p.article_id DESC`
       : [],
     poolTotal(topic, now),
