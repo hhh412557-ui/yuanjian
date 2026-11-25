@@ -235,6 +235,46 @@ export interface AdminFeedback {
   bans: Array<{ source_hash: string; reason: string | null; created_by: string | null; created_at: Timestamp }>;
 }
 
+// Item feedback (条目有用性反馈): the 有用/没用 votes, counted for tuning the scoring prompts.
+
+/** One group's counts; every table on the item-feedback tab is a list of these. */
+export interface AdminItemFeedbackBucket {
+  total: number;
+  useful: number;
+  not_useful: number;
+  /** useful / total, 0–1 to three places. */
+  useful_rate: number;
+}
+
+export interface AdminItemFeedbackRow {
+  article_id: string;
+  title: string;
+  source_name: string;
+  topic_slug: string | null;
+  vote: "useful" | "not_useful";
+  reason_code: string | null;
+  note: string | null;
+  score: number | null;
+  domain_score: number | null;
+  score_profile: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface AdminItemFeedback {
+  totals: AdminItemFeedbackBucket & { voters: number };
+  by_topic: Array<AdminItemFeedbackBucket & { topic_slug: string | null; name: string }>;
+  by_source: Array<AdminItemFeedbackBucket & { source_id: string; name: string }>;
+  by_profile: Array<AdminItemFeedbackBucket & { score_profile: string | null }>;
+  by_score: Array<AdminItemFeedbackBucket & { bucket: string }>;
+  /** 「没用」的原因分布；reason_code null 是跳过原因的踩。 */
+  reasons: Array<{ reason_code: string | null; count: number }>;
+  /** The newest 没用 votes, for judging whether a complaint is about content or about the summary. */
+  recent: AdminItemFeedbackRow[];
+  /** How many lines the calibration export would write right now. */
+  exportable: number;
+}
+
 // Runs
 
 export interface AdminReceiptIssue {

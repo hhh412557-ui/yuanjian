@@ -13,6 +13,7 @@ export const KEYS = {
   changelogSeen: "yuanjian-changelog-seen-version",
   feedbackDraft: "yuanjian-feedback-draft-v1",
   recentSearches: "yuanjian-recent-searches",
+  itemVotes: "yuanjian-item-votes",
 } as const;
 
 const STARRED_LIMIT = 500;
@@ -117,6 +118,7 @@ const subscribeTheme = subscribeKey(KEYS.theme);
 const subscribeOnboarding = subscribeKey(KEYS.onboarding);
 const subscribeChangelog = subscribeKey(KEYS.changelogSeen);
 const subscribeRecentSearches = subscribeKey(KEYS.recentSearches);
+const subscribeItemVotes = subscribeKey(KEYS.itemVotes);
 
 // Snapshot cache so useSyncExternalStore gets stable references between changes.
 const cache = new Map<string, unknown>();
@@ -386,6 +388,82 @@ export function clearRecentSearches() {
   invalidate(KEYS.recentSearches);
 }
 
+// 条目有用性反馈（PRD §3）。两样东西留在浏览器里：
+//   · voterId——一次生成、长期不变，接口只存它的哈希，同一浏览器对同一条只算一票；
+//   · 每条的回显——刷新后按钮仍亮在原位。服务端才是记票的地方，这里丢了就只是重新点一次。
+const VOTER_KEY = "yuanjian-item-voter-id";
+const VOTE_LIMIT = 500;
+const VOTER_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+export interface LocalItemVote {
+  vote: "useful" | "not_useful";
+  reasonCode: string | null;
+  note: string | null;
+  at: string;
+}
+
+function randomVoterId(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  // 取低 6 位：字母表正好 64 项，分布是均匀的。
+  return Array.from(bytes, (b) => VOTER_ALPHABET[b & 63]).join("");
+}
+
+/** This browser's anonymous voter id, created on first use; empty when storage refuses to hold one. */
+export function itemVoterId(): string {
+  const stored = readRaw(VOTER_KEY);
+  if (stored && /^[A-Za-z0-9_-]{8,64}$/.test(stored)) return stored;
+  const fresh = randomVoterId();
+  return writeRaw(VOTER_KEY, fresh) ? fresh : "";
+}
+
+function normalizeItemVote(value: unknown): LocalItemVote | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  const vote = v.vote === "useful" || v.vote === "not_useful" ? v.vote : null;
+  if (!vote) return null;
+  return {
+    vote,
+    reasonCode: typeof v.reasonCode === "string" ? v.reasonCode : null,
+    note: typeof v.note === "string" ? v.note : null,
+    at: typeof v.at === "string" ? v.at : new Date().toISOString(),
+  };
+}
+
+function getItemVotes(): Record<string, LocalItemVote> {
+  return cached(KEYS.itemVotes, () => {
+    const parsed = readJson(KEYS.itemVotes);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const votes: Record<string, LocalItemVote> = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!ID_PATTERN.test(id)) continue;
+      const vote = normalizeItemVote(value);
+      if (vote) votes[id] = vote;
+    }
+    return votes;
+  });
+}
+
+export function getItemVote(id: string): LocalItemVote | null {
+  return getItemVotes()[id] ?? null;
+}
+
+/** Stores what the api echoed, or forgets the item for null; the oldest entries fall off at the cap. */
+export function saveItemVote(id: string, vote: LocalItemVote | null) {
+  if (!ID_PATTERN.test(id)) return;
+  editLocalData(() => {
+    const votes = { ...getItemVotes() };
+    delete votes[id];
+    if (vote) {
+      const kept = Object.entries(votes).slice(-(VOTE_LIMIT - 1));
+      writeRaw(KEYS.itemVotes, JSON.stringify(Object.fromEntries([...kept, [id, vote]])));
+    } else {
+      writeRaw(KEYS.itemVotes, Object.keys(votes).length ? JSON.stringify(votes) : null);
+    }
+    invalidate(KEYS.itemVotes);
+  });
+}
+
 // the page the reader was on (feedback records where a problem was seen)
 const LAST_PAGE_KEY = "yuanjian:last-page";
 const NOT_A_PLACE = /^\/(feedback|more)(\/|$)|^\/admin(\/|$)/;
@@ -531,4 +609,9 @@ export function useChangelogSeen(): string | null {
 const NO_SEARCHES: string[] = [];
 export function useRecentSearches(): string[] {
   return useSyncExternalStore(subscribeRecentSearches, getRecentSearches, () => NO_SEARCHES);
+}
+
+/** This item's vote as this browser remembers it; null on the server and before hydration. */
+export function useItemVote(id: string): LocalItemVote | null {
+  return useSyncExternalStore(subscribeItemVotes, () => getItemVote(id), () => null);
 }

@@ -13,6 +13,7 @@ import { listIntelligence } from "@yuanjian/backend/admin/intelligence";
 import { releasesOverview } from "@yuanjian/backend/admin/releases";
 import { detachFromFact, mergeStories } from "@yuanjian/backend/events/corrections";
 import { banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@yuanjian/backend/admin/feedback";
+import { exportItemFeedbackJsonl, itemFeedbackStats } from "@yuanjian/backend/admin/item-feedback";
 import { requeueFailedArticles, runsOverview } from "@yuanjian/backend/admin/runs";
 import { resolveDelivery } from "@yuanjian/backend/notify/deliver";
 import { releaseReceipt } from "@yuanjian/backend/operations/recover";
@@ -92,6 +93,18 @@ export function registerAdmin(app: FastifyInstance) {
   app.delete("/api/admin/feedback-bans/:hash", adminHandler(async (req, reply, admin) => {
     await unbanSource(param(req, "hash"), actorOf(admin));
     return reply.code(204).send();
+  }));
+
+  // 条目有用性反馈（PRD §3.3）：只读统计 + 校准样本下载，没有写回排序的入口。
+  app.get("/api/admin/item-feedback/stats", adminHandler(async () => itemFeedbackStats()));
+  app.get("/api/admin/item-feedback/export", adminHandler(async (req, reply) => {
+    const { filename, lines } = await exportItemFeedbackJsonl();
+    if (!lines) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "还没有可导出的反馈。" });
+    return reply
+      .header("Content-Type", "application/x-ndjson; charset=utf-8")
+      .header("Content-Disposition", `attachment; filename="${filename}"`)
+      .header("Cache-Control", "no-store")
+      .send(lines);
   }));
 
   // Runs

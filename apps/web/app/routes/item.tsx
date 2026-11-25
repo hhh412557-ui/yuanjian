@@ -15,6 +15,7 @@ import { ArticleLayout, RailSection } from "../components/ui/Page";
 import { Menu, MenuItem } from "../components/ui/Menu";
 import { StarButton } from "../features/feed/parts";
 import { GroupButton, GroupSources } from "../features/feed/ReadingGroup";
+import { ItemFeedbackBar } from "../features/feed/ItemFeedbackBar";
 import { StoryFollowups } from "../features/item/StoryFollowups";
 import { MediaGallery } from "../features/item/MediaGallery";
 import { QuotedPost } from "../features/item/QuotedPost";
@@ -514,6 +515,9 @@ function ItemView({ item }: { item: SiteItemDetail }) {
               <p className="text-[18px] leading-[1.7] text-ink xl:text-[20px] xl:leading-[1.7]">{item.summary}</p>
             </section>
           )}
+
+          {/* 读完导读就能判断这条值不值：反馈就放在这里，不用滚到底部。 */}
+          <ItemFeedbackBar id={item.id} className="mt-5" />
 
           {item.reason && !summaryOnly && (
             <section className="mt-6 border-t border-line pt-4 lg:hidden">

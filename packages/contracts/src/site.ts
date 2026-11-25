@@ -449,6 +449,45 @@ export interface ItemAvailability {
   sourceName?: string;
 }
 
+// Item feedback (有用 / 没用)
+
+/** A reader's verdict on one report. `null` (in a request) is the click that takes the vote back. */
+export type ItemFeedbackVote = "useful" | "not_useful";
+
+/**
+ * 「没用」的原因胶囊（PRD §3.1）：单选、可跳过。键是落库的 reason_code，值是界面文字；
+ * 服务端用同一份键做白名单，界面不另外抄一遍。
+ */
+export const ITEM_FEEDBACK_REASONS: Record<string, string> = {
+  irrelevant: "与业务无关",
+  non_compliance: "普通新闻/非合规",
+  duplicate: "内容重复",
+  bad_summary: "摘要或分类不准",
+  outdated: "时效过旧",
+  other: "其他",
+};
+
+/** What the bar posts to /api/site/items/:id/feedback (JSON). */
+export interface ItemFeedbackRequest {
+  /**
+   * The browser's own anonymous id (localStorage). The api stores only its salted hash, so the same
+   * browser counts once per report without the server being able to recognise the visitor.
+   */
+  voterId: string;
+  vote: ItemFeedbackVote | null;
+  reasonCode?: string | null;
+  note?: string | null;
+  /** The topic the reader was looking at when voting (topic pages); null on the main feed. */
+  topicSlug?: string | null;
+}
+
+/** The reader's vote as the bar shows it after a submit (the api echoes what it stored). */
+export interface ItemFeedbackState {
+  vote: ItemFeedbackVote | null;
+  reasonCode: string | null;
+  note: string | null;
+}
+
 /** An issue in the archive and the calendar, numbered in its whole series; closed daily months omit their titles. */
 export interface ReportNavigationEntry { key: string; issueNumber: number; title?: string | null; count?: number }
 

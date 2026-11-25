@@ -16,6 +16,7 @@ import { loadSiteStats } from "@yuanjian/backend/site/stats";
 import { itemAvailability } from "@yuanjian/backend/publication/availability";
 import { listTopicSummaries, loadTopicPage, topicBrowseLinks } from "@yuanjian/backend/publication/topics";
 import { registerFeedback } from "./feedback.ts";
+import { registerItemFeedback } from "./item-feedback.ts";
 import { loadHot, loadStoryDetail, resolveStory } from "@yuanjian/backend/publication/stories";
 import { listReports, loadReport, reportNavigation, loadReportNavigation, loadReportMonth, type ReportKind } from "@yuanjian/backend/publication/reports";
 import { loadTrialDemo } from "@yuanjian/backend/publication/trial";
@@ -156,6 +157,7 @@ export function registerSite(app: FastifyInstance) {
   }));
 
   registerFeedback(app);
+  registerItemFeedback(app);
 
   app.get("/api/site/hot", siteHandler(async (req, reply) => {
     const data = await loadHot();

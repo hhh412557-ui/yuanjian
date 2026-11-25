@@ -109,3 +109,30 @@ test("customer-industry focus is retained in the onboarding survey", async () =>
   assert.deepEqual(state.getOnboardingProfile().focus, ["petrochemical-fiber"]);
   assert.deepEqual(trialTopicsForFocus(["petrochemical-fiber"]), ["petrochemical-fiber"]);
 });
+
+// 条目「有用 / 没用」：匿名标识只生成一次，票在刷新后仍亮在原位；存储被拒时不能假装投上了。
+test("one browser keeps one voter id and remembers the vote across a reload", async () => {
+  const { state } = await reader();
+  const voter = state.itemVoterId();
+  assert.match(voter, /^[A-Za-z0-9_-]{8,64}$/);
+  assert.equal(state.itemVoterId(), voter, "同一浏览器不换身份");
+  state.saveItemVote("item-1", { vote: "not_useful", reasonCode: "bad_summary", note: "摘要读不懂", at: "2026-11-25T09:00:00.000Z" });
+
+  // 刷新页面：同一份 storage，新开的模块实例。
+  const reopened: typeof import("../app/lib/local-state.ts") = await import(`../app/lib/local-state.ts?reload=${instance++}`);
+  assert.equal(reopened.itemVoterId(), voter);
+  assert.deepEqual(reopened.getItemVote("item-1"), { vote: "not_useful", reasonCode: "bad_summary", note: "摘要读不懂", at: "2026-11-25T09:00:00.000Z" });
+
+  reopened.saveItemVote("item-1", null);
+  assert.equal(reopened.getItemVote("item-1"), null, "取消后回显一起消失");
+  assert.equal(reopened.itemVoterId(), voter, "取消投票不换身份");
+});
+
+test("a browser that refuses storage does not pretend a vote was cast", async () => {
+  const { state } = await reader();
+  window.localStorage.getItem = () => { throw new Error("blocked"); };
+  window.localStorage.setItem = () => { throw new Error("quota"); };
+  assert.equal(state.itemVoterId(), "", "存不住标识就不投票");
+  state.saveItemVote("item-2", { vote: "useful", reasonCode: null, note: null, at: "2026-11-25T09:00:00.000Z" });
+  assert.equal(state.getItemVote("item-2"), null);
+});

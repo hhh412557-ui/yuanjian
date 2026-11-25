@@ -12,6 +12,7 @@ import { DomainScoreLabel, ScoreLabel } from "../../components/ui/Score";
 import { beijingTime } from "@yuanjian/contracts/time";
 import { CardCover, MediaThumbs, SourceLine, StarButton } from "./parts";
 import { GroupButton, GroupSources } from "./ReadingGroup";
+import { ItemFeedbackBar } from "./ItemFeedbackBar";
 import { QuotedLine } from "../item/QuotedPost";
 import { rememberPreview } from "../item/preview";
 
@@ -152,6 +153,9 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
           <p className="line-clamp-1 text-[13px] leading-[1.65] text-note lg:line-clamp-none lg:leading-[1.75]">{`${ITEM_COPY.reasonLabel}：`}{item.reason}</p>
         </div>
       )}
+
+      {/* 读者对这条的判断：卡片上只留两个小按钮，原因与备注点在原地展开。 */}
+      <ItemFeedbackBar id={item.id} compact className="mt-2" />
 
       {/* Phones: duplicate reports open in a sheet. */}
       {group && showSources && <GroupButton group={group} filters={filters} parentId={item.id} />}
