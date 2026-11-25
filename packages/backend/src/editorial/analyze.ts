@@ -411,7 +411,9 @@ export async function runSelectionScores(
   opts: StepOpts = {},
   onReceipt?: ReceiptObserver,
 ): Promise<AnalysisRun["scores"]> {
-  return runProfileScores(a, scoringProfileOf({ id: a.source.id, tags: a.source.tags }), opts, onReceipt);
+  // 路由要看标题：混合源（BBC、发改委、WTO 新闻室）不得凭信源 id 整源套专用口径。
+  const profile = scoringProfileOf({ title: a.title, excerpt: a.excerpt, source: { id: a.source.id, tags: a.source.tags } });
+  return runProfileScores(a, profile, opts, onReceipt);
 }
 
 export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<NonNullable<AnalysisRun["structure"]>> {
@@ -583,13 +585,17 @@ export function normalizeAnalysis(run: AnalysisRun) {
   // Original posts can consist entirely of media. Model-written copy still needs a title and summary.
   const relevance = label === "BLOCK" ? "block" : run.writing && (!titleZh || (!summaryZh && run.writing.kind !== "verbatim")) ? "unknown" : "pass";
   // Selected when the two scores add up to twice the tier threshold; the mean, floored, is the score
-  // shown (it never decides a half point on its own). A domain profile's mean is its business score,
-  // recomputed from the averaged axes.
+  // shown (it never decides a half point on its own).
+  //
+  // A custom desk writes its business score and nothing else: `score`/`selected` stay null and false,
+  // because they are the whole site's seats — 首页精选、AI 日报、精选 RSS 都按 selected 取稿，
+  // 一条关务公告按 88 分坐进首页精选，对读 AI 的人就是噪声。定制主题自己的板子按
+  // `listedCondition + domain_score` 取数（publication/topics.ts），不依赖这里的 selected。
   const values = run.scores && !run.scores.refused ? run.scores.values : null;
-  const sum = run.scores ? decidedSum(run.scores) : null;
   const domain = run.scores?.domainScore ?? null;
-  const score = domain ? domain.score : sum === null ? null : Math.floor(sum / SCORE_CALLS);
+  const sum = run.scores && !domain ? decidedSum(run.scores) : null;
   const threshold = run.scores?.threshold ?? null;
+  const score = sum === null ? null : Math.floor(sum / SCORE_CALLS);
   const selected = relevance === "pass" && sum !== null && threshold !== null && sum >= threshold * SCORE_CALLS;
   const subjects = run.structure?.subjects ?? [];
   const tags = [...(run.structure?.tags ?? [])];

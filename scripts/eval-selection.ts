@@ -110,7 +110,8 @@ function toInput(r: GoldRow): AnalyzeInputArticle {
 
 const models = await evalModels(values.models, "score");
 // The desk's own question, axes and weight table; null on the general desk (the AI score).
-const domainProfile = isScoringProfile(profile) ? SCORING_PROFILES[profile] : null;
+// `profile` was validated against the desk table above, so a non-general key is always present.
+const domainProfile = profile === "general" ? null : SCORING_PROFILES[profile];
 
 const report: Record<string, unknown> = {};
 for (const model of models) {

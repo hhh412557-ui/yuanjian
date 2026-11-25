@@ -90,8 +90,8 @@ const analysisOf = async (articleId: string) =>
     SELECT score, score_profile, score_axes, domain_score, selected, output
     FROM analyses WHERE article_id = ${articleId} ORDER BY id DESC LIMIT 1`)[0]!;
 const publicationOf = async (articleId: string) =>
-  (await sql<{ score_profile: string | null; score_axes: Record<string, number> | null; domain_score: number | null }[]>`
-    SELECT score_profile, score_axes, domain_score FROM publications WHERE article_id = ${articleId}`)[0]!;
+  (await sql<{ score_profile: string | null; score_axes: Record<string, number> | null; domain_score: number | null; selected: boolean; score: number | null; reason: string | null }[]>`
+    SELECT score_profile, score_axes, domain_score, selected, score, reason FROM publications WHERE article_id = ${articleId}`)[0]!;
 
 test("a customs notice is judged on its own five axes, and the model's own arithmetic is not trusted", async () => {
   const id = await article(CUSTOMS_SOURCE, "关税");
@@ -102,8 +102,9 @@ test("a customs notice is judged on its own five axes, and the model's own arith
   assert.equal(row.score_profile, "customs-compliance");
   assert.deepEqual(row.score_axes, CUSTOMS_AXES);
   assert.equal(row.domain_score, expected);
-  assert.equal(row.score, expected, "专用档的业务分就是这条的 score");
-  assert.equal(row.selected, true);
+  // 专用档只写业务分：通用 score 与全局 selected 保持空与 false（见下一条用例）。
+  assert.equal(row.score, null, "通用 AI 分不写给定制档条目");
+  assert.equal(row.selected, false, "定制档条目不坐全站精选的座位");
   assert.equal(row.output.domainScoring.reported, 100, "模型自算分只作诊断留下来");
   assert.equal(row.output.domainScoring.itemType, "tariff_rate");
   assert.equal(row.output.domainScoring.calls.length, 2, "两次判断都留档，便于校准时看分歧");
@@ -116,6 +117,7 @@ test("a ransomware report takes the ransomware axes; an ordinary AI report keeps
   assert.equal(ransomRow.score_profile, "ransomware-monitor");
   assert.deepEqual(Object.keys(ransomRow.score_axes ?? {}).sort(), Object.keys(RANSOM_AXES).sort());
   assert.equal(ransomRow.domain_score, computeDomainScore(SCORING_PROFILES["ransomware-monitor"], "ransomware_incident", RANSOM_AXES));
+  assert.deepEqual([ransomRow.score, ransomRow.selected], [null, false]);
 
   const plain = await article(AI_SOURCE, "模型");
   await analyzeArticle(plain);
@@ -139,4 +141,19 @@ test("the publication projection carries the business score, and only for the cu
   await publishArticle(plain, { releasedAt: new Date() });
   const plainPub = await publicationOf(plain);
   assert.deepEqual([plainPub.score_profile, plainPub.score_axes, plainPub.domain_score], [null, null, null]);
+});
+
+// 回归 ②：定制档拿到高分也不得坐进全站精选——首页精选、AI 日报与精选 RSS 都按 selected 取稿，
+// 一条 88 分的关务公告坐进去，对读 AI 的人就是噪声；定制主题自己的板子按 listedCondition 取数。
+test("a customs article above its own threshold takes no seat in the site's selection", async () => {
+  const id = await article(CUSTOMS_SOURCE, "精选");
+  const res = await analyzeArticle(id);
+  const threshold = SCORING_PROFILES["customs-compliance"].thresholds.T2!;
+  assert.ok(res!.output!.domainScore !== null && res!.output!.domainScore! >= threshold, `业务分 ${res!.output!.domainScore} 应过本档门槛 ${threshold}`);
+  assert.deepEqual([res!.output!.score, res!.output!.selected], [null, false]);
+
+  await publishArticle(id, { releasedAt: new Date() });
+  const pub = await publicationOf(id);
+  assert.deepEqual([pub.selected, pub.score, pub.reason], [false, null, null], "全站精选、通用分与推荐理由都不写给定制档条目");
+  assert.ok((pub.domain_score ?? 0) > 0, "业务分照样进投影，定制主题的板子靠它排序");
 });

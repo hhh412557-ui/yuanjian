@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { SCORING_PROFILES, averageDomainScore, domainScore, isScoringProfile, weightProblems, type ScoringProfileKey } from "../industry/scoring-profiles.ts";
-import { scoringProfileOf } from "../packages/backend/src/editorial/scoring-route.ts";
+import { scoringProfileOf, deskSourceIds } from "../packages/backend/src/editorial/scoring-route.ts";
 
 const DOMAIN_PROFILES: ScoringProfileKey[] = ["customs-compliance", "ransomware-monitor", "petrochemical"];
 
@@ -85,26 +85,70 @@ test("each prompt carries the same weight table the code recomputes with", () =>
   }
 });
 
-test("sources route to the profile their topic already binds them to", () => {
+test("sources route to the profile their topic already binds them to, never whole-source for a mixed feed", () => {
   for (const key of DOMAIN_PROFILES) assert.equal(isScoringProfile(key), true, key);
   assert.equal(isScoringProfile("zj-digital-policy"), false, "预留档还没登记，不能悄悄当成专用档");
 
-  // 关务：整源放行的与按标题筛的都要路由到同一个档——同一条主题里的材料不能一半按关税评、一半按注意力评。
-  for (const id of ["rss-us-cbp-newsroom", "web-eu-tax-customs-news", "web-jp-customs-news", "rss-wto-news", "web-th-customs-news", "web-sg-iras-newsroom"]) {
-    assert.equal(scoringProfileOf({ id }), "customs-compliance", id);
+  // 关务整源垂类：海关署公告栏目、财政部关税司、世界海关组织新闻室、联邦公报 CBP 文件，
+  // 整源都是关务口径，标题不必命中任何词。
+  for (const id of ["rss-sg-customs-news", "web-th-customs-announce", "web-cn-gss-tariff", "web-wco-newsroom", "json-fr-cbp-documents"]) {
+    assert.equal(scoringProfileOf({ title: "公告", source: { id } }), "customs-compliance", id);
   }
-  // 石化化纤：协会源、竞品源、行情适配器、政务源都在同一档里。
-  for (const id of ["web-ccfa-news", "json-cninfo-tongkun", "web-mem-work-dynamics", "json-shfe-daily-futures", "web-ndrc-policy"]) {
-    assert.equal(scoringProfileOf({ id }), "petrochemical", id);
+  // 整源也要过排除词：公告栏目里偶发的招聘、外事与系统维护不跑专用评分（白花钱，还污染档内分布）。
+  for (const title of ["Customs recruitment exercise 2026", "系统维护通知：周六暂停服务"]) {
+    assert.equal(scoringProfileOf({ title, source: { id: "rss-sg-customs-news" } }), "general", title);
   }
+  // 关务混合源：标题命中本条口径才进档——「这条到底在讲什么」由标题决定，不由信源决定。
+  const customsTitles: Array<[string, string]> = [
+    ["web-jp-customs-news", "税関、輸入貨物の原産地表示を厳格化"],
+    ["web-th-customs-news", "Customs Department announces new tariff exemption"],
+    ["rss-wto-news", "WTO members agree on tariff rate quota administration"],
+    ["rss-us-cbp-newsroom", "CBP publishes withhold release order guidance"],
+  ];
+  for (const [id, title] of customsTitles) assert.equal(scoringProfileOf({ title, source: { id } }), "customs-compliance", id);
+  // 同一个混合源，标题不沾关务就回落到通用档：WTO 的农业补贴、CBP 的机构新闻不该按关务口径评。
+  assert.equal(scoringProfileOf({ title: "WTO holds annual public forum on services trade", source: { id: "rss-wto-news" } }), "general");
+
+  // 石化整源：协会、竞品、行情适配器整源放行；政务与统计源按标题。
+  for (const id of ["web-ccfa-news", "json-cninfo-tongkun", "json-shfe-daily-futures"]) {
+    assert.equal(scoringProfileOf({ title: "公告", source: { id } }), "petrochemical", id);
+  }
+  for (const [id, title] of [
+    ["web-stats-data-release", "流通领域重要生产资料市场价格变动情况"],
+    ["web-ndrc-policy", "成品油价格按机制调整"],
+  ] as Array<[string, string]>) assert.equal(scoringProfileOf({ title, source: { id } }), "petrochemical", id);
+
+  // 回归 ①：BBC 中文是石化档里的混合源，一条普通国际新闻必须回落通用档——
+  // 整源放行会让每一条国际新闻都拿一个石化业务分，这个分对客户毫无意义。
+  assert.equal(scoringProfileOf({ title: "乌克兰东部城市遭袭，数十人受伤", source: { id: "rss-bbc-chinese" } }), "general");
+  // 同一源真讲到油价与供应时仍进石化档（关键词口径生效，不是把混合源整个推给通用档）。
+  assert.equal(scoringProfileOf({ title: "受供应中断影响，国际油价上涨", source: { id: "rss-bbc-chinese" } }), "petrochemical");
+  // 没有标题就无从判断，宁可通用档。
+  assert.equal(scoringProfileOf({ title: "", source: { id: "rss-guardian-world" } }), "general");
+
   // 勒索：没有行业相关性档，按信源标签路由。
-  assert.equal(scoringProfileOf({ id: "rss-unit42", tags: ["厂商研究", "勒索情报"] }), "ransomware-monitor");
+  assert.equal(scoringProfileOf({ title: "某制造业企业遭勒索软件攻击", source: { id: "rss-unit42", tags: ["厂商研究", "勒索情报"] } }), "ransomware-monitor");
   // 主站 AI / 综合新闻／普通网安的源一律通用档：Phase 1 不能顺手改掉主站的评分口径。
   for (const id of ["rss-openai-blog", "rss-ithome", "rss-cisa-advisories", "json-nvd-cve"]) {
-    assert.equal(scoringProfileOf({ id, tags: ["海外媒体"] }), "general", id);
+    assert.equal(scoringProfileOf({ title: "OpenAI 发布新模型", source: { id, tags: ["海外媒体"] } }), "general", id);
   }
   // 标签不是「勒索情报」的安全源也不进勒索档：威胁情报、漏洞披露各有各的口径。
-  assert.equal(scoringProfileOf({ id: "rss-the-hacker-news", tags: ["海外媒体", "威胁情报"] }), "general");
+  assert.equal(scoringProfileOf({ title: "某漏洞细节公开", source: { id: "rss-the-hacker-news", tags: ["海外媒体", "威胁情报"] } }), "general");
   // 浙杭嘉经信这类政策源属于预留档 policy-compliance，现在退回通用档，不能串进石化。
-  assert.equal(scoringProfileOf({ id: "web-zj-jxt-policy" }), "general");
+  assert.equal(scoringProfileOf({ title: "关于组织申报数字化改造项目的通知", source: { id: "web-zj-jxt-policy" } }), "general");
+});
+
+test("a batch takes a desk's candidate sources, then routes every article on its own", () => {
+  const sources = [
+    { id: "rss-sg-customs-news", tags: [] },
+    { id: "rss-wto-news", tags: [] },
+    { id: "web-ccfa-news", tags: [] },
+    { id: "rss-bbc-chinese", tags: [] },
+    { id: "rss-unit42", tags: ["勒索情报"] },
+    { id: "rss-openai-blog", tags: [] },
+  ];
+  assert.deepEqual(deskSourceIds("customs-compliance", sources), ["rss-sg-customs-news", "rss-wto-news"]);
+  assert.deepEqual(deskSourceIds("petrochemical", sources), ["web-ccfa-news", "rss-bbc-chinese"]);
+  assert.deepEqual(deskSourceIds("ransomware-monitor", sources), ["rss-unit42"]);
+  assert.deepEqual(deskSourceIds("general", sources), []);
 });

@@ -86,6 +86,8 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
       ...summary,
       selected: false,
       score: null,
+      // 摘要页只有一段导读，没有按档评过的五轴：业务分不能从列表带进来（否则条形图是空的，分还在）。
+      domainScore: null,
       category: null,
       story: null,
       reason: null,
