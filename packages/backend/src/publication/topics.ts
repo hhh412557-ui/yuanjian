@@ -170,7 +170,7 @@ function inTopic(t: Topic) {
 }
 
 /** What topic `t`'s own page lists at `now`: its seated reports, or a listed topic's whole listed set. */
-function topicEntry(t: Topic, now: Date) {
+export function topicEntry(t: Topic, now: Date) {
   return sql`${t.sourceIds.length === 0 && !t.listed ? seatedCondition(now) : listedCondition(now)} AND ${inTopic(t)}`;
 }
 

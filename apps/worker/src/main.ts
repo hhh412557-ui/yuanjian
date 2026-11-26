@@ -6,6 +6,7 @@ import { getBoss, stopBoss, workModuleQueues } from "@yuanjian/backend/jobs/queu
 import { installModules } from "@yuanjian/backend/modules";
 import { SERVER_MODULES } from "@yuanjian/site/modules/server";
 import { registerContentJobs } from "@yuanjian/backend/jobs/content";
+import { registerMonitorJobs } from "@yuanjian/backend/jobs/monitor";
 import { registerSourceJobs } from "@yuanjian/backend/jobs/sources";
 import { registerEventJobs } from "@yuanjian/backend/jobs/events";
 import { registerNotifyJobs } from "@yuanjian/backend/jobs/notify";
@@ -23,6 +24,8 @@ assertProductionSecrets([
 await ensureContentTargets();
 const boss = await getBoss();
 await registerContentJobs(boss);
+// 监控抽取（勒索/关税看板）与分析分开排队：它只喂看板，失败不回头影响发布链路。
+await registerMonitorJobs(boss);
 if (process.env.COLLECT_ENABLED === "true") await registerSourceJobs(boss);
 await registerEventJobs(boss);
 await registerNotifyJobs(boss);

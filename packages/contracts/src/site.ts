@@ -550,3 +550,105 @@ export interface TopicPage {
   pageCount: number;
   pageSize: number;
 }
+
+// 行业监控看板（PRD §4）：勒索与关税两个域的结构化切分、趋势、地图、词云与下钻列表。
+
+/**
+ * 监控域的键。定义在 `industry/monitors.ts`（那里还有每个域的维度闭集、指标与面板），
+ * 这里只是把它转给前端：界面不该自己再抄一份域名。
+ */
+import type { MonitorKey } from "@yuanjian/industry/monitors";
+export type { MonitorKey };
+
+/** 看板的时间窗（PRD §4.4）；`all` 是全部历史。 */
+export type MonitorRange = "7d" | "30d" | "90d" | "all";
+
+/** 时间窗的展示文字，界面与接口报错共用一份。 */
+export const MONITOR_RANGE_LABELS: Record<MonitorRange, string> = {
+  "7d": "近 7 天",
+  "30d": "近 30 天",
+  "90d": "近 90 天",
+  all: "全部",
+};
+
+/** 一个维度卡片：条目数，与它在当前时间窗内的占比（0–1，三位小数）。 */
+export interface MonitorDimensionCount {
+  type: string;
+  label: string;
+  count: number;
+  share: number;
+}
+
+/**
+ * 趋势序列的一天（北京时间）。`metrics` 是按域配置聚合后的数值（金额求和、税率取均值），
+ * 当天没有样本时为 null——样本数不够时前端据此降级成频次曲线，而不是画一条 0 的假线。
+ */
+export interface MonitorTrendPoint {
+  day: string;
+  count: number;
+  metrics: Record<string, number | null>;
+  metricSampleCount: number;
+}
+
+export interface MonitorCountryCount {
+  code: string;
+  count: number;
+}
+
+export interface MonitorKeywordCount {
+  keyword: string;
+  count: number;
+}
+
+/** 活跃主体（Phase 4 的主体进展页按 slug 打开）。 */
+export interface MonitorEntityCount {
+  slug: string;
+  name: string;
+  type: string;
+  count: number;
+}
+
+export interface MonitorTotals {
+  /** 当前全部筛选（含维度）命中的条目数，与下钻列表的总数一致。 */
+  events: number;
+  /** 只按时间窗与国家/关键词/主体筛出的条目数：维度占比的分母。 */
+  windowEvents: number;
+  /** 其中带有量化数值的条目数。 */
+  metricSamples: number;
+  firstDay: string | null;
+  lastDay: string | null;
+}
+
+/** 看板要画哪几个数值（键、中文名与单位，来自 industry/monitors.ts）。 */
+export interface MonitorMetricView {
+  key: string;
+  label: string;
+  unit: string;
+}
+
+/** 生效中的下钻条件：任何一项都可以空。 */
+export interface MonitorFilters {
+  dim: string | null;
+  country: string | null;
+  kw: string | null;
+  entity: string | null;
+}
+
+export interface MonitorOverviewResponse {
+  key: MonitorKey;
+  name: string;
+  topic: TopicLink;
+  range: MonitorRange;
+  filters: MonitorFilters;
+  metrics: MonitorMetricView[];
+  totals: MonitorTotals;
+  dimensions: MonitorDimensionCount[];
+  trend: MonitorTrendPoint[];
+  countries: MonitorCountryCount[];
+  keywords: MonitorKeywordCount[];
+  topEntities: MonitorEntityCount[];
+  items: FeedItemSummary[];
+  page: number;
+  pageCount: number;
+  pageSize: number;
+}

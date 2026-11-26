@@ -16,6 +16,7 @@ let starting: Promise<PgBoss> | null = null;
 export interface JobData {
   "content.analyze": { articleId: string; attemptTag?: string };
   "content.extract-body": { articleId: string };
+  "monitor.extract": { articleId: string; attemptTag?: string };
   "events.group": { articleId: string; signalOnly?: boolean };
   "events.digest": { storyId: number };
   "sources.fetch": { sourceId: string; force?: boolean };
@@ -30,6 +31,7 @@ export type QueueName = keyof JobData;
 export const QUEUES = {
   analyze: "content.analyze",
   extractBody: "content.extract-body",
+  monitorExtract: "monitor.extract",
   group: "events.group",
   digest: "events.digest",
   fetchSource: "sources.fetch",
@@ -46,6 +48,8 @@ export type QueueOptions = NonNullable<Parameters<PgBoss["createQueue"]>[1]>;
 const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
   [QUEUES.analyze]: { policy: "short", retryLimit: 4, retryDelay: 30, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.extractBody]: { policy: "short", retryLimit: 2, retryDelay: 120, expireInSeconds: 300 },
+  // 看板数据可以晚几分钟：重试的间隔比分析长，且不与分析抢同一个额度窗口的并发。
+  [QUEUES.monitorExtract]: { policy: "short", retryLimit: 2, retryDelay: 180, expireInSeconds: 300 },
   [QUEUES.group]: { policy: "short", retryLimit: 4, retryDelay: 20, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.digest]: { policy: "short", retryLimit: 3, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
   [QUEUES.fetchSource]: { policy: "short", retryLimit: 0, expireInSeconds: 600 },

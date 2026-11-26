@@ -8,6 +8,8 @@ import type { PgBoss } from "pg-boss";
 import { sql, type Db } from "../db.ts";
 import { extractArticleBody, pageFetchable } from "../content/extract.ts";
 import { analyzeArticle, AnalysisInterruptedError } from "../editorial/analyze.ts";
+import { enqueueMonitorExtraction } from "../editorial/monitor-extract.ts";
+import { logError } from "../lib/log-error.ts";
 import { isHistorical } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
 import { BudgetExceededError, ProviderRejectedError, ReceiptBusyError, ReceiptUnknownError } from "../providers/receipts.ts";
@@ -137,6 +139,13 @@ async function processRevision(articleId: string, row: NonNullable<Awaited<Retur
     }
     if (result.stale) return { state: "stale" }; // the newer revision has its own job
     await publishArticle(articleId);
+    // 命中监控域（勒索/关税）的条目另排一次异步抽取，喂监控看板。抽取失败只记日志：
+    // 看板少一行，不该把一篇已经发布、正在网站上的文章标成处理失败。
+    try {
+      await enqueueMonitorExtraction(articleId);
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", msg: "monitor extract enqueue failed", articleId, error: logError(error) }));
+    }
     // History still completes the identity gate; groupArticle confirms it without a model call.
     if (result.output.relevance === "pass") await enqueue(QUEUES.group, { articleId }, { singletonKey: articleId, priority: row.historical ? PRIORITY.history : PRIORITY.live });
     await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL

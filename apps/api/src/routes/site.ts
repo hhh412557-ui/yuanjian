@@ -3,6 +3,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isCategoryKey, isChannelKey, type CategoryKey, type ChannelKey } from "@yuanjian/contracts/taxonomy";
 import type { ReportIndexResponse, ReportLatestPage, ReportNavigationResponse, SearchSuggestions, SiteContact } from "@yuanjian/contracts/site";
+import { MONITOR_RANGE_LABELS, type MonitorRange } from "@yuanjian/contracts/site";
+import { dimensionOf, isMonitorKey, MONITORS } from "@yuanjian/industry/monitors";
 import { InvalidCursorError } from "@yuanjian/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail } from "@yuanjian/backend/publication/detail";
 import { loadPool, SearchBusyError } from "@yuanjian/backend/publication/pool";
@@ -15,6 +17,7 @@ import { loadContact, loadMakerAvatar } from "@yuanjian/backend/site/contact";
 import { loadSiteStats } from "@yuanjian/backend/site/stats";
 import { itemAvailability } from "@yuanjian/backend/publication/availability";
 import { listTopicSummaries, loadTopicPage, topicBrowseLinks } from "@yuanjian/backend/publication/topics";
+import { loadMonitorOverview } from "@yuanjian/backend/publication/monitors";
 import { registerFeedback } from "./feedback.ts";
 import { registerItemFeedback } from "./item-feedback.ts";
 import { loadHot, loadStoryDetail, resolveStory } from "@yuanjian/backend/publication/stories";
@@ -154,6 +157,31 @@ export function registerSite(app: FastifyInstance) {
     const data = await loadTopicPage(slug, Number(looseQuery(req).page ?? 1));
     if (!data) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "topic page not found", cacheControl: "public, max-age=60" });
     return sendJsonWithEtag(req, reply, data, { etagPrefix: "topic", cacheControl: "public, max-age=60, s-maxage=60" });
+  }));
+
+  // 行业监控看板（PRD §8）。未知域名 404；非法的 range/page 与下钻值 400——这些参数不静默吞掉，
+  // 否则一个拼错的 dim 会显示成「全部」，读者以为筛选生效了，看到的却是另一个数。
+  app.get("/api/site/monitors/:key/overview", siteHandler(async (req, reply) => {
+    const key = (req.params as { key: string }).key;
+    if (!isMonitorKey(key)) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "monitor not found" });
+    const monitor = MONITORS[key];
+    const q = looseQuery(req);
+    const requested = q.range ?? "30d";
+    if (!Object.hasOwn(MONITOR_RANGE_LABELS, requested)) throw new BadRequest("invalid range");
+    const page = q.page === undefined ? 1 : Number(q.page);
+    if (!Number.isInteger(page) || page < 1) throw new BadRequest("invalid page");
+    // 维度认键也认中文名（PRD 的示例 URL 用中文）；认不出来的是坏请求，不是「没有这个筛选」。
+    const dim = q.dim?.trim() ? dimensionOf(monitor, q.dim) : null;
+    if (q.dim?.trim() && !dim) throw new BadRequest("invalid dim");
+    const country = q.country?.trim().toUpperCase() || null;
+    if (country && !/^[A-Z]{2}$/.test(country)) throw new BadRequest("invalid country");
+    const entity = q.entity?.trim() || null;
+    if (entity && !/^[\p{L}\p{N}][\p{L}\p{N}-]{0,63}$/u.test(entity)) throw new BadRequest("invalid entity");
+    const data = await loadMonitorOverview({
+      key, range: requested as MonitorRange, dim, country, kw: q.kw?.trim().slice(0, 40) || null, entity, page,
+    });
+    if (!data) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "monitor not found", cacheControl: "public, max-age=60" });
+    return sendJsonWithEtag(req, reply, data, { etagPrefix: "monitor", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
   registerFeedback(app);
