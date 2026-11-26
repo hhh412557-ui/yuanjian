@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { beijingDate, beijingTime } from "@yuanjian/contracts/time";
 import { trialTopicsForFocus } from "../app/features/trial/data.ts";
+import { topicContextOf } from "../app/features/feed/topic-context.ts";
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 after(() => {
@@ -153,4 +154,17 @@ test("a vote the browser cannot persist still shows what the server stored", asy
   // 取消也一样：写不进去也不能把界面卡回旧态。
   state.saveItemVote("item-3", null);
   assert.equal(state.getItemVote("item-3"), null);
+});
+
+test("反馈的主题上下文：主题页取自己的 slug，监控看板映射到它绑定的主题", () => {
+  assert.equal(topicContextOf("/topics/ransomware-intelligence"), "ransomware-intelligence");
+  assert.equal(topicContextOf("/topics/customs-compliance/page/2"), "customs-compliance");
+  // 看板与主题页列的是同一批条目：看板上点的「没用」要记到主题名下，不能成为无主反馈。
+  assert.equal(topicContextOf("/monitors/ransomware"), "ransomware-intelligence");
+  assert.equal(topicContextOf("/monitors/customs"), "customs-compliance");
+  // 认不出来的域名/页面不带主题。
+  assert.equal(topicContextOf("/monitors/petrochemical"), null);
+  assert.equal(topicContextOf("/monitors/ransomware/extra"), "ransomware-intelligence");
+  assert.equal(topicContextOf("/all"), null);
+  assert.equal(topicContextOf("/items/some-id"), null);
 });

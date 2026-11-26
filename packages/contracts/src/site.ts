@@ -685,11 +685,16 @@ export interface MonitorTotals {
   lastDay: string | null;
 }
 
-/** 看板要画哪几个数值（键、中文名与单位，来自 industry/monitors.ts）。 */
+/** 看板要画哪几个数值（键、中文名、单位与合并方式，来自 industry/monitors.ts）。 */
 export interface MonitorMetricView {
   key: string;
   label: string;
   unit: string;
+  /**
+   * 同一个桶里有几天时怎么合：金额这类按 `sum`（这段时间一共多少），税率这类按 `avg`（平均多少）。
+   * 趋势图按周/月聚桶时必须知道这一条，否则一周的赎金会画成一周里的平均值。
+   */
+  aggregate: "sum" | "avg";
 }
 
 /** 生效中的下钻条件：任何一项都可以空。 */

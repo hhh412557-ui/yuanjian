@@ -11,11 +11,10 @@ import { useLocation } from "react-router";
 import type { ItemFeedbackState, ItemFeedbackVote } from "@yuanjian/contracts/site";
 import { ITEM_FEEDBACK_REASONS } from "@yuanjian/contracts/site";
 import { itemVoterId, saveItemVote, useItemVote } from "../../lib/local-state";
+import { topicContextOf } from "./topic-context";
 
 /** 与后端的 FEEDBACK_NOTE_MAX 一致；界面上先挡住，省得白跑一趟。 */
 const NOTE_MAX = 200;
-/** 从主题页投的票带上主题，统计才分得清「哪个板块的人觉得不对」。 */
-const TOPIC_PATH = /^\/topics\/([a-z0-9-]{1,60})(?:\/|$)/;
 
 export interface ItemFeedbackBarProps {
   /** The report being judged. */
@@ -27,7 +26,8 @@ export interface ItemFeedbackBarProps {
 
 export function ItemFeedbackBar({ id, compact = false, className = "" }: ItemFeedbackBarProps) {
   const { pathname } = useLocation();
-  const topicSlug = TOPIC_PATH.exec(pathname)?.[1] ?? null;
+  // 主题页取自己的 slug；监控看板经 MONITOR_TOPIC_SLUGS 映射到它绑定的主题（见 topic-context.ts）。
+  const topicSlug = topicContextOf(pathname);
   const stored = useItemVote(id);
   const vote = stored?.vote ?? null;
   /** null 跟着票走：还没给原因的踩自动展开，给了就收起；true/false 是读者这次自己收放的。 */

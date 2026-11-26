@@ -163,7 +163,8 @@ export async function loadMonitorOverview(query: MonitorQuery): Promise<MonitorO
     return { day: String(row.day), count: Number(row.count ?? 0), metrics, metricSampleCount: samples };
   });
 
-  const metrics: MonitorMetricView[] = monitor.metrics.map(({ key, label, unit }) => ({ key, label, unit }));
+  // 合并方式（sum / avg）随指标一起给前端：按周/月聚桶时它决定一个桶怎么合。
+  const metrics: MonitorMetricView[] = monitor.metrics.map(({ key, label, unit, aggregate }) => ({ key, label, unit, aggregate }));
   // 回给界面的条件是「生效中的那一条」：维度给中文名（卡片上的字），主体给 slug（它的链接用它）。
   const filters: MonitorFilters = { dim: drill.dim ? dimensionLabel(monitor, drill.dim) : null, country: drill.country, kw: drill.kw, entity: drill.entity };
   // 明细卡片上的主体芯片要能点进主体进展页：一次批量查询挂上，不按条目逐个查。

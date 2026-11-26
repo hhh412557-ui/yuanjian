@@ -9,10 +9,12 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
-import type { FeedItemSummary, MonitorOverviewResponse, TopicPage } from "@yuanjian/contracts/site";
+import type { FeedItemSummary, MonitorOverviewResponse, MonitorTrendPoint, TopicPage } from "@yuanjian/contracts/site";
 import { startWebServer, type WebServer } from "./web-server.ts";
 import { hasFilters, monitorHref, toggle, viewOf, type MonitorView } from "../app/features/monitor/params.ts";
-import { daySeries, formatMetric, metricReady, peakOf } from "../app/features/monitor/trend.ts";
+import {
+  axisLabel, daySeries, formatMetric, granularityOf, metricDrawable, metricReady, peakOf, periodLabel, trendGranularity,
+} from "../app/features/monitor/trend.ts";
 import { countryName, countryShape, shadeLevel } from "../app/features/monitor/geo.ts";
 
 // ── 纯逻辑 ──────────────────────────────────────────────────────────────────────
@@ -119,17 +121,33 @@ function overview(key: "ransomware" | "customs", search: URLSearchParams): Monit
       kw: search.get("kw"),
       entity: search.get("entity"),
     },
-    metrics: [ransomware ? { key: "ransomAmountUsd", label: "赎金金额", unit: "USD" } : { key: "tariffRatePct", label: "税率", unit: "%" }],
+    metrics: [
+      ransomware
+        ? { key: "ransomAmountUsd", label: "赎金金额", unit: "USD", aggregate: "sum" as const }
+        : { key: "tariffRatePct", label: "税率", unit: "%", aggregate: "avg" as const },
+    ],
     totals: { events: country ? 3 : 12, windowEvents: 20, metricSamples: 2, firstDay: "2026-11-20", lastDay: "2026-11-25" },
     dimensions: (ransomware
       ? [["incident", "勒索事件", 7], ["exploitation", "漏洞利用", 5], ["actor", "组织动向", 4], ["leak", "数据泄露", 3], ["advisory", "预警处置", 1]]
       : [["tariff", "税率调整", 6], ["remedy", "贸易救济", 5], ["control_list", "管制清单", 4], ["procedure", "通关程序", 3], ["origin", "原产地与协定", 1], ["policy", "政策法规", 1]]
     ).map(([type, label, count]) => ({ type: type as string, label: label as string, count: count as number, share: (count as number) / 20 })),
-    trend: [
-      { day: "2026-11-20", count: 3, metrics: { [ransomware ? "ransomAmountUsd" : "tariffRatePct"]: 1_000_000 }, metricSampleCount: 1 },
-      { day: "2026-11-25", count: 4, metrics: { [ransomware ? "ransomAmountUsd" : "tariffRatePct"]: null }, metricSampleCount: 0 },
-    ],
-    countries: country ? [{ code: country.toUpperCase(), count: 3 }] : [{ code: "US", count: 7 }, { code: "SG", count: 3 }, { code: "HK", count: 1 }],
+    // `range=all` 用一条很旧的报道把跨度拉到七年：趋势图应当按月聚桶。
+    trend: range === "all"
+      ? [
+          { day: "2019-01-15", count: 1, metrics: { [ransomware ? "ransomAmountUsd" : "tariffRatePct"]: 500_000 }, metricSampleCount: 1 },
+          { day: "2026-11-25", count: 4, metrics: { [ransomware ? "ransomAmountUsd" : "tariffRatePct"]: 2_000_000 }, metricSampleCount: 1 },
+        ]
+      : [
+          { day: "2026-11-20", count: 3, metrics: { [ransomware ? "ransomAmountUsd" : "tariffRatePct"]: 1_000_000 }, metricSampleCount: 1 },
+          { day: "2026-11-25", count: 4, metrics: { [ransomware ? "ransomAmountUsd" : "tariffRatePct"]: null }, metricSampleCount: 0 },
+        ],
+    countries: country
+      ? [{ code: country.toUpperCase(), count: 3 }]
+      : [
+          { code: "US", count: 7 }, { code: "SG", count: 3 }, { code: "HK", count: 1 },
+          { code: "DE", count: 1 }, { code: "GB", count: 1 }, { code: "FR", count: 1 }, { code: "JP", count: 1 },
+          { code: "KR", count: 1 }, { code: "BR", count: 1 }, { code: "IN", count: 1 },
+        ],
     keywords: [{ keyword: "LockBit", count: 5 }, { keyword: "VPN", count: 2 }],
     topEntities: [{ slug: "lockbit", name: "LockBit", type: "threat_actor", count: 5 }],
     items: page === 2 ? [] : [item],
@@ -254,4 +272,86 @@ test("主题页顶部有信息流 / 监控看板双 Tab，没有看板的主题�
   assert.equal(plain.status, 200, web.logs());
   const plainHtml = await plain.text();
   assert.ok(!plainHtml.includes('href="/monitors/'), "没有监控域的主题页不该出现看板入口");
+});
+
+// ── 跨度聚桶与指标降级 ──────────────────────────────────────────────────────────
+
+const BASE = Date.parse("2024-01-01T00:00:00Z");
+const iso = (offset: number) => new Date(BASE + offset * 86_400_000).toISOString().slice(0, 10);
+
+test("跨度越大粒度越粗：>180 天按周、>730 天按月", () => {
+  assert.equal(granularityOf(1), "day");
+  assert.equal(granularityOf(180), "day");
+  assert.equal(granularityOf(181), "week");
+  assert.equal(granularityOf(730), "week");
+  assert.equal(granularityOf(731), "month");
+});
+
+test("按周聚桶：同一周的多天合成一个点，事件数相加、金额相加", () => {
+  // 2024-01-01 是周一；offset 0 与 2 落在同一周，offset 399 是另一年的最后一周。
+  const points: MonitorTrendPoint[] = [
+    { day: iso(0), count: 2, metrics: { ransomAmountUsd: 1_000_000 }, metricSampleCount: 1 },
+    { day: iso(2), count: 3, metrics: { ransomAmountUsd: 2_000_000 }, metricSampleCount: 1 },
+    { day: iso(399), count: 1, metrics: {}, metricSampleCount: 0 },
+  ];
+  assert.equal(trendGranularity(points), "week");
+  const days = daySeries(points, "ransomAmountUsd", "sum");
+  // 400 天按日要 400 个节点，按周不到 60 个。
+  assert.ok(days.length <= Math.ceil(400 / 7) + 1, `按周之后仍有 ${days.length} 个点`);
+  assert.deepEqual(days[0], { day: iso(0), count: 5, value: 3_000_000, samples: 2 });
+  // 最后那个桶里没有任何写明的金额：null（曲线断开），不是 0。
+  assert.equal(days.at(-1)!.value, null);
+});
+
+test("按月聚桶：税率按样本加权平均，七年不到 120 个点", () => {
+  const points: MonitorTrendPoint[] = [
+    { day: "2019-03-05", count: 1, metrics: { tariffRatePct: 10 }, metricSampleCount: 2 },
+    { day: "2019-03-20", count: 1, metrics: { tariffRatePct: 20 }, metricSampleCount: 1 },
+    { day: "2026-11-25", count: 2, metrics: {}, metricSampleCount: 0 },
+  ];
+  assert.equal(trendGranularity(points), "month");
+  const monthly = daySeries(points, "tariffRatePct", "avg");
+  assert.equal(monthly[0]!.day, "2019-03");
+  assert.equal(monthly[0]!.count, 2);
+  assert.equal(monthly[0]!.value, 40 / 3, "10% 两条 + 20% 一条的加权平均");
+  assert.equal(monthly[0]!.samples, 3);
+  assert.ok(monthly.length < 120, `按月之后仍有 ${monthly.length} 个点`);
+  // 轴上的写法跟着粒度走：月只留两位年份，周说清是哪一周。
+  assert.equal(axisLabel("2019-03", "month"), "19-03");
+  assert.equal(periodLabel("2019-03", "month"), "2019-03");
+  assert.equal(periodLabel(iso(0), "week"), `${iso(0).slice(5)} 那一周`);
+});
+
+test("样本不足或整段没有数值时，指标不画：回落频次", () => {
+  const valued = [{ day: "2026-11-20", count: 1, value: 1000, samples: 1 }];
+  const empty = [{ day: "2026-11-20", count: 1, value: null, samples: 0 }];
+  assert.equal(metricDrawable(5, valued), true);
+  assert.equal(metricDrawable(2, valued), false, "样本不足 3 条不画指标");
+  assert.equal(metricDrawable(5, empty), false, "整段没有数值不画空坐标系");
+  assert.equal(metricDrawable(0, empty), false);
+});
+
+test("看板 SSR：跨七年按「月」聚桶，粒度写在标题上", async () => {
+  const response = await fetch(`${web.origin}/monitors/ransomware?range=all`);
+  assert.equal(response.status, 200, web.logs());
+  const html = await response.text();
+  const $ = cheerio.load(html);
+  // 图表之外的正文（水合载荷里有原始日点，那是数据不是坐标）。
+  const text = $("body").clone().find("script").remove().end().text();
+  assert.match(text, /全部内每月的事件数/);
+  // 轴上是「19-01」这样两位年份的月份，不是几千个日子。
+  assert.ok(text.includes("19-01"), "横轴应当按月份标注");
+  assert.ok(!text.includes("01-15"), "按日会把横轴写成 01-15");
+});
+
+test("看板 SSR：国家超过 8 个时有「展开全部」，无独立几何的国家也点得到", async () => {
+  const response = await fetch(`${web.origin}/monitors/ransomware`);
+  assert.equal(response.status, 200, web.logs());
+  const $ = cheerio.load(await response.text());
+  const toggle = $("button[aria-expanded]");
+  assert.equal(toggle.length, 1, "缺少展开全部的按钮");
+  assert.match(toggle.text(), /展开全部 10 个国家\/地区/);
+  // 前 8 个里没有印度（它排第 10），展开后才出现——这正是没有几何的国家唯一的入口。
+  assert.ok(!$("body").text().includes("印度"));
+  assert.match($("body").text(), /美国/);
 });

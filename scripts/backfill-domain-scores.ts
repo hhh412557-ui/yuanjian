@@ -189,6 +189,13 @@ for (const [index, row] of rows.entries()) {
       receipt_ids = ${[...new Set([...(previous?.receipt_ids ?? []), ...receiptIds])]},
       output = ${sql.json(detail as never)}
     WHERE id = ${row.analysis_id}`;
+  // 勒索档的历史文章多半是在打标签之前分析的：业务分补上了，但没有「勒索情报」标签，它就不在
+  // /topics/ransomware-intelligence 里（那个板块按标签列条目，见 publication/topics.ts）。只补这一个
+  // 标签——通用分与全局精选一字不动，回填不会把一条普通公告推进首页。
+  if (profile === "ransomware-monitor") {
+    await sql`UPDATE analyses SET tags = tags || '勒索情报'
+              WHERE id = ${row.analysis_id} AND NOT ('勒索情报' = ANY(tags))`;
+  }
   // The publication row is the reader-facing projection: refresh it so the site and the API see the score.
   await publishArticle(row.article_id);
   // 写入与投影都成功之后才结账：中途失败时这些回执仍是「已用未完成」，便于对账与重试。

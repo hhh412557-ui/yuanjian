@@ -2,7 +2,8 @@
 //
 // 地图几何是构建前生成的内置路径（./world-map.ts），不加载任何外部 CDN 与地图库，SSR 直接画出来，
 // 不需要 `window`，也就没有水合不一致。110m 数据里没有面的小国（新加坡、香港这类）用投影后的一个
-// 点表示；右边的紧凑排行是它们的第二入口——点一个小点比点排行难。
+// 点表示；右边的紧凑排行是它们的第二入口——点一个小点比点排行难，而 110m/50m 都没有几何的那 13 个
+// 国家（法国海外省一类）只有排行这一个入口，所以排行能展开到全部，不能只留前 8。
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import type { MonitorCountryCount } from "@yuanjian/contracts/site";
@@ -13,13 +14,16 @@ import { Panel, PanelEmpty } from "./parts";
 import { WORLD_MAP_MARKS, WORLD_MAP_PATHS, WORLD_MAP_VIEWBOX } from "./world-map.ts";
 
 const FILL_OF_EMPTY = "var(--line-soft)";
+/** 排行先给前 8 个：第一屏留给最常见的受害国家，其余一键展开。 */
+const RANK_LIMIT = 8;
 
 export function WorldMapChart({ countries, view, monitorKey, rangeLabel }: { countries: MonitorCountryCount[]; view: MonitorView; monitorKey: string; rangeLabel: string }) {
   const navigate = useNavigate();
   const [hover, setHover] = useState<{ code: string; x: number; y: number } | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const counts = countByCountry(countries);
   const max = countries[0]?.count ?? 0;
-  const ranked = countryRows(countries, 8);
+  const ranked = countryRows(countries, expanded ? countries.length : RANK_LIMIT);
   const hovered = hover ? { code: hover.code, count: counts.get(hover.code) ?? 0, zh: countryName(hover.code), en: countryName(hover.code, "en") } : null;
   const open = (code: string) => () => navigate(monitorHref(monitorKey, view, toggle(view, "country", code)));
 
@@ -138,6 +142,18 @@ export function WorldMapChart({ countries, view, monitorKey, rangeLabel }: { cou
               </li>
             );
           })}
+          {countries.length > RANK_LIMIT && (
+            <li>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((value) => !value)}
+                className="mt-1 w-full rounded-mark px-1.5 py-1.5 text-left text-[12px] text-ink-4 transition-colors hover:text-accent"
+              >
+                {expanded ? "只看前 8 个" : `展开全部 ${countries.length} 个国家/地区`}
+              </button>
+            </li>
+          )}
         </ol>
       </div>
       <p className="mt-3 border-t border-line-soft pt-2.5 text-[11.5px] leading-relaxed text-ink-4">

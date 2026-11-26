@@ -1,13 +1,19 @@
 // 组件 2 · 趋势曲线（PRD §4.4）：默认按北京日画事件频次；本域有量化指标时可以切过去看金额/税率。
 //
-// 两条线不混画：频次是「那天有几条」，指标是「那天写明的数值加起来/平均多少」。指标样本少于 3 条时
-// 仍然允许切过去看（读者有权知道自己看到的是几条），但给出提示，并且只在真有数值的日子之间连线——
-// 空缺的日子不是 0，是原文没写，画成 0 会把「没人写金额」读成「那天没人被勒索」。
+// 两条线不混画：频次是「那段时间有几条」，指标是「那段时间写明的数值加起来/平均多少」。只在真有
+// 数值的桶之间连线——空缺不是 0，是原文没写，画成 0 会把「没人写金额」读成「那天没人被勒索」。
+//
+// 两处降级，都在读者切换筛选之后发生：
+//   · 跨度太大（>180 天按周、>730 天按月）由 trend.ts 聚桶，标题写明当前粒度；
+//   · 选中的指标在新窗口里样本不足（<3）或整段没有数值时自动回落成事件频次并说明原因，
+//     不保留一个空白坐标系让读者以为「那段时间没有攻击」。
 import { useId, useMemo, useState } from "react";
 import type { MonitorMetricView, MonitorTotals, MonitorTrendPoint } from "@yuanjian/contracts/site";
 import { PillTabs } from "../../components/ui/Tabs";
 import { areaPath, curvePath, type Pt } from "../hot/curve";
-import { daySeries, formatMetric, metricReady, MIN_METRIC_SAMPLES, peakOf, shortMetric } from "./trend";
+import {
+  axisLabel, daySeries, formatMetric, GRANULARITY_LABELS, metricDrawable, MIN_METRIC_SAMPLES, peakOf, periodLabel, shortMetric, trendGranularity,
+} from "./trend";
 import { Panel, PanelEmpty } from "./parts";
 
 const FREQ = "count";
@@ -18,18 +24,26 @@ function niceStep(max: number): number {
   return [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw) ?? raw ?? 1;
 }
 
-/** "2026-11-20" → "11-20"：横轴上的日子不需要年份。 */
-const monthDay = (day: string) => day.slice(5);
-
 export function TrendChart({ trend, metrics, totals, rangeLabel }: { trend: MonitorTrendPoint[]; metrics: MonitorMetricView[]; totals: MonitorTotals; rangeLabel: string }) {
   const wash = `monitor-trend${useId().replace(/[^\w-]/g, "")}`;
   const [chosen, setChosen] = useState<string>(FREQ);
   const [active, setActive] = useState<number | null>(null);
-  const metric = metrics.find((item) => item.key === chosen) ?? null;
+  // 跨度大时按周/月聚桶：桶数与粒度都来自 trend.ts，标题照实写「按周」。
+  const granularity = trendGranularity(trend);
+  const granularityLabel = GRANULARITY_LABELS[granularity];
+  const requested = metrics.find((item) => item.key === chosen) ?? null;
+  const freqDays = useMemo(() => daySeries(trend, null), [trend]);
+  const metricDays = useMemo(
+    () => (requested ? daySeries(trend, requested.key, requested.aggregate) : []),
+    [trend, requested?.key, requested?.aggregate],
+  );
+  const hasValues = metricDays.some((day) => typeof day.value === "number");
+  // 切了筛选之后样本不够、或整段都没有数值：画出事件频次并说明，而不是留一张空坐标系。
+  const fellBack = !!requested && !metricDrawable(totals.metricSamples, metricDays);
+  const metric = fellBack ? null : requested;
   const field = metric ? "value" : "count";
-  const days = useMemo(() => daySeries(trend, metric?.key ?? null), [trend, metric?.key]);
-
-  const ready = metricReady(totals.metricSamples);
+  // metric 为 null 有两种来路：本来就选了频次，或者指标回落。两种都画 freqDays。
+  const days = metric ? metricDays : freqDays;
   const geometry = useMemo(() => {
     if (days.length === 0) return null;
     const peak = peakOf(days, field);
@@ -71,7 +85,8 @@ export function TrendChart({ trend, metrics, totals, rangeLabel }: { trend: Moni
       size="xs"
       layoutId="monitor-trend-metric"
       label="曲线看什么"
-      active={chosen}
+      // 回落到频次时选中态也跟着回去：图表画的和 Tab 亮的是同一件事。
+      active={metric ? metric.key : FREQ}
       onSelect={(key) => {
         setActive(null);
         setChosen(key);
@@ -82,7 +97,7 @@ export function TrendChart({ trend, metrics, totals, rangeLabel }: { trend: Moni
 
   if (!geometry) {
     return (
-      <Panel title="趋势" hint={`${rangeLabel}内按北京日统计`} aside={header}>
+      <Panel title="趋势" hint={`${rangeLabel}内按${granularityLabel}统计`} aside={header}>
         <PanelEmpty>这个时间窗里还没有可用于趋势的条目。</PanelEmpty>
       </Panel>
     );
@@ -104,12 +119,23 @@ export function TrendChart({ trend, metrics, totals, rangeLabel }: { trend: Moni
   return (
     <Panel
       title="趋势"
-      hint={metric ? `${rangeLabel}内每天的${metric.label}（只算原文写明的数值）` : `${rangeLabel}内每天的事件数`}
+      hint={
+        metric
+          ? `${rangeLabel}内每${granularityLabel}的${metric.label}（只算原文写明的数值）`
+          : `${rangeLabel}内每${granularityLabel}的事件数`
+      }
       aside={header}
     >
-      {metric && !ready && (
+      {fellBack && requested && (
         <p className="mb-3 rounded-tile bg-amber-soft px-3 py-2 text-[12.5px] leading-relaxed text-amber-ink">
-          当前时间窗里只有 <span className="num font-semibold">{totals.metricSamples}</span> 条写明了{metric.label}，少于 {MIN_METRIC_SAMPLES} 条不足以看趋势：曲线只在有数值的日子之间连线，空档是原文没写，不是 0。
+          {hasValues ? (
+            <>
+              当前筛选下只有 <span className="num font-semibold">{totals.metricSamples}</span> 条写明了{requested.label}，少于 {MIN_METRIC_SAMPLES} 条不足以看趋势
+            </>
+          ) : (
+            <>当前筛选下没有一条写明{requested.label}</>
+          )}
+          ，已按事件频次展示。空档是原文没写，不是 0。
         </p>
       )}
       <div className="relative mt-1 h-[172px] pl-12 sm:h-[200px] lg:h-[216px]">
@@ -162,7 +188,7 @@ export function TrendChart({ trend, metrics, totals, rangeLabel }: { trend: Moni
                 className="pointer-events-none absolute z-10 whitespace-nowrap rounded-control border border-line bg-surface px-2.5 py-1.5 text-[12px] leading-snug shadow-pop"
                 style={{ left: `${Math.min(86, Math.max(14, x(active!)))}%`, top: `${typeof current[field] === "number" ? y(current[field]!) : 30}%`, transform: "translate(-50%, -112%)" }}
               >
-                <div className="num font-semibold text-ink">{monthDay(current.day)}</div>
+                <div className="num font-semibold text-ink">{periodLabel(current.day, granularity)}</div>
                 <div className="mt-0.5 text-ink-3">
                   <span className="num">{current.count}</span> 条事件
                 </div>
@@ -179,7 +205,7 @@ export function TrendChart({ trend, metrics, totals, rangeLabel }: { trend: Moni
       </div>
       <div className="mt-1.5 flex justify-between pl-12 text-[11px] text-ink-4" aria-hidden="true">
         {labels.map((index) => (
-          <span key={index} className="num">{monthDay(days[index]!.day)}</span>
+          <span key={index} className="num">{axisLabel(days[index]!.day, granularity)}</span>
         ))}
       </div>
     </Panel>
