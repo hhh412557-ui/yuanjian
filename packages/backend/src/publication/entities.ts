@@ -38,6 +38,14 @@ const isPublic = (now: Date) => sql`p.visibility = 'public' AND ${releasedCondit
 const CATEGORY_KEY_SET = new Set<string>(CATEGORY_KEYS);
 const MONITOR_DIMENSION_KEYS = new Set(Object.values(MONITORS).flatMap((monitor) => monitor.dimensions.map((dimension) => dimension.key)));
 
+/**
+ * 总页数：与接口的 400 边界共用一个上限。总数超过 1,000 条时不再往下长——第 51 页的链接
+ * 点开必然 400，画出来只是给读者一个点不出东西的分页器。
+ */
+export function entityPageCount(total: number): number {
+  return Math.max(1, Math.min(ENTITY_MAX_PAGE, Math.ceil(total / ENTITY_PAGE_SIZE)));
+}
+
 /** 接口的一关：认不出来的维度不是「全部」，是坏参数。 */
 export function isEntityDimension(key: string): boolean {
   return CATEGORY_KEY_SET.has(key) || MONITOR_DIMENSION_KEYS.has(key);
@@ -118,7 +126,7 @@ export async function loadEntityBoard(query: EntityBoardQuery): Promise<EntityBo
     })),
     total,
     page,
-    pageCount: Math.max(1, Math.ceil(total / ENTITY_PAGE_SIZE)),
+    pageCount: entityPageCount(total),
     pageSize: ENTITY_PAGE_SIZE,
   };
 }
@@ -257,7 +265,7 @@ export async function loadEntityDetail(slug: string, query: EntityDetailQuery = 
         slug: row.slug, name: row.name, type: row.entity_type as EntityType, count: row.count,
       })),
       page,
-      pageCount: Math.max(1, Math.ceil(total / ENTITY_PAGE_SIZE)),
+      pageCount: entityPageCount(total),
       pageSize: ENTITY_PAGE_SIZE,
     },
   };

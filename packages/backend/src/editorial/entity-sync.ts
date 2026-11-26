@@ -7,12 +7,15 @@
 //   · 抽取主体——监控抽取（monitor_facts.entities）与分析的 subjects，按 slug 归一到同一行，
 //     `source = 'extracted'`。
 //
-// 三条不写进代码就会踩的坑：
+// 四条不写进代码就会踩的坑：
 //   1) 归并要穿到底：后台把 A 并进 B、B 又并进 C 之后，新写进来的 A 必须落到 C。`merged_into`
-//      是一条链，写入前用 `finalSlug` 一路穿到链尾，并带防环（环是坏数据，停在原处也不死循环）。
+//      是一条链，写入前用 `finalSlug` 一路穿到链尾。环或超长链是坏数据：宁可让这次写入失败，
+//      也不能把中间那个节点当成终点写下去——那会造出一个永远指不回主页面、又删不掉的分叉。
 //   2) 别名不是装饰：合并时把被并主体的名字与别名并进目标，之后同一实体无论从哪个写法进来都认得。
 //   3) 一篇文章的主体是一份投影：重跑分析或重抽监控后，先清空这篇文章的行再写当前这份，
 //      否则改判过的旧主体会永远留在时间轴上。
+//   4) 写一篇文章之前先拿文章行锁（与 publish.ts 同一把）：抽取与发布各自持有一份主体快照，
+//      不串行的话，后提交的那一次会把对方刚写的主体整篇覆盖回旧的。
 //
 // 只写 entity_profiles / article_entities：公开读取在 publication/entities.ts，页面自己不算主体。
 import { ENTITIES } from "@yuanjian/industry/taxonomy";
@@ -21,8 +24,13 @@ import { isEntitySlug, type EntityType } from "@yuanjian/contracts/site";
 import { audit } from "../audit.ts";
 import { sql, type Db } from "../db.ts";
 
-/** 归并链最长走这么多跳；比这更长的链是坏数据，按停在原处处理。 */
+/** 归并链最长走这么多跳；比这更长的链是坏数据，写入与合并都拒绝（见 `EntityChainError`）。 */
 const MAX_MERGE_HOPS = 32;
+
+/** 归并链坏了（成环或长过上限）：这是数据问题，不能靠截断蒙混过去。 */
+export class EntityChainError extends Error {
+  code = "entity_chain";
+}
 
 /**
  * taxonomy 的 ENTITIES 没有类型列，只有 id 与名字。这里按 id 的形状给它分类一次：
@@ -86,19 +94,32 @@ async function mergeChain(db: Db): Promise<Map<string, string>> {
 }
 
 /**
- * 一个 slug 最终落在哪个主体上：沿 `merged_into` 走到链尾。遇到环就停在原处——
- * 合并接口拒绝制造环，这里只是不让一条坏数据把读取拖死。
+ * 一个 slug 最终落在哪个主体上：沿 `merged_into` 走到链尾。
+ *
+ * 走到环上、或者跳数超过上限，都抛 `EntityChainError`，不返回中途那个节点：把中间节点当终点
+ * 写进 article_entities，会让一批条目挂在一个既不是主页面、也没有人会再合并的主体上。
+ * 读取侧（publication/entities.ts）另有自己的上限与 404：页面宁可说「没有这个主体」，
+ * 也不该因为一条坏数据空转。
  */
 export function finalSlug(slug: string, chain: ReadonlyMap<string, string>): string {
   let current = slug;
   const seen = new Set([current]);
   for (let hop = 0; hop < MAX_MERGE_HOPS; hop++) {
     const next = chain.get(current);
-    if (!next || seen.has(next)) return current;
+    if (!next) return current;
+    if (seen.has(next)) throw new EntityChainError(`entity merge chain loops at ${next} (from ${slug})`);
     seen.add(next);
     current = next;
   }
-  return current;
+  throw new EntityChainError(`entity merge chain from ${slug} is longer than ${MAX_MERGE_HOPS} hops`);
+}
+
+/**
+ * 文章级行锁：发布（publish.ts）、监控抽取与主体回填写同一篇之前都先拿这一把。同一个事务里
+ * 重复获取同一行的 FOR UPDATE 是幂等的，所以发布路径已经持有它时这里等于空操作。
+ */
+export async function lockArticle(db: Db, articleId: string): Promise<void> {
+  await db`SELECT id FROM articles WHERE id = ${articleId} FOR UPDATE`;
 }
 
 async function subjectsOf(db: Db, articleId: string): Promise<string[]> {
@@ -126,6 +147,9 @@ export async function syncArticleEntities(
   opts: { subjects?: readonly string[] | null; monitored?: readonly MonitoredEntity[] | null; db?: Db } = {},
 ): Promise<number> {
   const db = opts.db ?? sql;
+  // 第一句就是文章行锁：调用方通常已在自己的事务里（发布、抽取、回填），这里保证任何入口
+  // 都不会在没锁的情况下整篇重写这份投影。
+  await lockArticle(db, articleId);
   const subjects = opts.subjects === undefined ? await subjectsOf(db, articleId) : (opts.subjects ?? []);
   const monitored = opts.monitored === undefined ? await monitoredOf(db, articleId) : { monitor: "monitor", entities: (opts.monitored ?? []) as MonitoredEntity[] };
 
@@ -229,7 +253,14 @@ export async function mergeEntityProfiles(
 
     const chain = await mergeChain(tx);
     // 并进一个已经并走的主体，等于并进它最终落的那一个：链只有一层，读取时不必走两跳。
-    const into = finalSlug(to, chain);
+    // 链本身坏了（成环、超长）是数据问题：作为坏请求回给后台，不去猜一个终点。
+    let into: string;
+    try {
+      into = finalSlug(to, chain);
+    } catch (error) {
+      if (error instanceof EntityChainError) throw badRequest(error.message);
+      throw error;
+    }
     if (into === from) throw badRequest("this merge would create a cycle");
     // 目标链的终点必须真是一行（链指向一个已删除的主体是坏数据）：不搬过去，免得外键在半路报错。
     const [destination] = await tx<{ name: string; aliases: string[] }[]>`

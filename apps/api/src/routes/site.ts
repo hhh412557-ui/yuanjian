@@ -218,7 +218,9 @@ export function registerSite(app: FastifyInstance) {
     if (!Number.isInteger(page) || page < 1 || page > ENTITY_MAX_PAGE) throw new BadRequest("invalid page");
     const result = await loadEntityDetail(slug, { dim, page });
     if (result.kind === "merged") {
-      return reply.code(308).header("Location", `/api/site/entities/${result.target}`).header("Cache-Control", "public, max-age=300").send({ mergedInto: result.target });
+      // Location 必须是 ASCII：中文 slug 原样写进头里会让 Node 抛 ERR_INVALID_CHAR（整个进程 500）。
+      // body 里保留原始 slug，前端与调用方不必反解一遍。
+      return reply.code(308).header("Location", `/api/site/entities/${encodeURIComponent(result.target)}`).header("Cache-Control", "public, max-age=300").send({ mergedInto: result.target });
     }
     if (result.kind === "not_found") return sendProblem(req, reply, { status: 404, code: "not_found", detail: "entity not found", cacheControl: "public, max-age=60" });
     return sendJsonWithEtag(req, reply, result.detail, { etagPrefix: "entity", cacheControl: "public, max-age=60, s-maxage=60" });

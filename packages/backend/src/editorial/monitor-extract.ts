@@ -27,7 +27,7 @@ import { modelFor } from "./models.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { loadAnalyzeInput, type AnalyzeInputArticle } from "./input.ts";
 import { scoringProfileOf, type RouteArticle } from "./scoring-route.ts";
-import { syncArticleEntities } from "./entity-sync.ts";
+import { lockArticle, syncArticleEntities } from "./entity-sync.ts";
 import { MAX_BODY_CHARS } from "./writing.ts";
 import { enqueue, QUEUES } from "../jobs/queue.ts";
 
@@ -347,6 +347,9 @@ export async function extractMonitorFacts(articleId: string, opts: ExtractOption
   const facts = cleanMonitorFacts(monitor, res.data, material);
 
   await sql.begin(async (tx) => {
+    // 与发布共用同一把文章行锁，而且要在写 monitor_facts 之前拿：抽取与发布各自有一份主体快照，
+    // 不串行时后提交的一份会把对方刚写的主体整篇覆盖（article_entities 是整篇重写）。
+    await lockArticle(tx, articleId);
     await tx`
       INSERT INTO monitor_facts (article_id, monitor_key, dimension_type, occurred_on, country_codes, keywords, metrics, entities,
         evidence_quotes, model, prompt_version, receipt_id)

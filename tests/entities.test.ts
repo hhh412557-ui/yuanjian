@@ -7,12 +7,14 @@
 //   · 排序与维度分布能对得上（榜上点开一个主体，看到的分布就是它的分布）；
 //   · 卡片挂主体是一次批量查询，不按条目逐个查（N+1）。
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql, type Db } from "@yuanjian/backend/db";
 import { mergeEntityProfiles, syncArticleEntities, syncTaxonomyEntities } from "@yuanjian/backend/editorial/entity-sync";
-import { loadEntityBoard, loadEntityDetail } from "@yuanjian/backend/publication/entities";
+import { entityPageCount, loadEntityBoard, loadEntityDetail } from "@yuanjian/backend/publication/entities";
 import { attachEntities } from "@yuanjian/backend/publication/items";
 import type { FeedItemSummary } from "@yuanjian/contracts/site";
 
@@ -330,4 +332,124 @@ test("接口层：已并走的主体 308，未知主体 404，非法参数 400",
   assert.equal(page.filters.dim, "incident");
   // 合并之后 alias 那篇也属于 lockbit；incident 维度里按时间倒序。
   assert.deepEqual(page.items.map((i: { id: string }) => i.id), [`${P}-a2`, `${P}-alias`, `${P}-old`]);
+});
+
+test("中文主体的 308：Location 编码成 ASCII，body 保留原始 slug", async () => {
+  const id = `${P}-cn`;
+  const at = new Date("2026-03-09T05:00:00Z");
+  await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
+    VALUES (${id}, ${RANSOM_SOURCE}, ${id}, ${`https://example.org/${id}`}, '某医院遭勒索', ${at}, ${at})`;
+  await sql`INSERT INTO publications (article_id, source_id, title, url, discovered_at, timeline_at, sort_at, visible_after,
+      selected, eligible, visibility, channel, tags)
+    VALUES (${id}, ${RANSOM_SOURCE}, '某医院遭勒索', ${`https://example.org/${id}`}, ${at}, ${at}, ${at}, ${at},
+      false, true, 'public', 'news', ${["勒索情报"]})`;
+  // 同一篇报道里的两个写法：合并之前各自是一行。
+  await syncArticleEntities(id, {
+    monitored: [
+      { name: "某医院", type: "company", slug: "某医院" },
+      { name: "某医院旧", type: "company", slug: "某医院旧" },
+    ],
+  });
+  const merged = await mergeEntityProfiles("某医院旧", "某医院", { actor: "test-merge-cn" });
+  assert.equal(merged?.into, "某医院");
+
+  const Fastify = (await import("fastify")).default;
+  const { registerSite } = await import("../apps/api/src/routes/site.ts");
+  const app = Fastify();
+  registerSite(app);
+  after(() => app.close());
+
+  const res = await app.inject({ method: "GET", url: `/api/site/entities/${encodeURIComponent("某医院旧")}` });
+  assert.equal(res.statusCode, 308, res.body);
+  // 头里只能是 ASCII：中文原样写进去会让 Node 抛 ERR_INVALID_CHAR（整个进程 500）。
+  assert.equal(res.headers.location, `/api/site/entities/${encodeURIComponent("某医院")}`);
+  assert.ok(/^[\x20-\x7E]+$/.test(String(res.headers.location)), "Location 必须是 ASCII");
+  assert.equal(res.json().mergedInto, "某医院", "body 里保留原始 slug");
+});
+
+test("归并链成环或超长：合并与写入都拒绝，不把中间节点当终点", async () => {
+  // 33 跳的链：超过 32 跳上限。
+  const chain = Array.from({ length: 34 }, (_, i) => `${P}-c${i}`);
+  for (const slug of chain) {
+    await sql`INSERT INTO entity_profiles (slug, name, entity_type) VALUES (${slug}, ${slug}, 'company')`;
+  }
+  for (let i = 0; i < chain.length - 1; i++) {
+    await sql`UPDATE entity_profiles SET merged_into = ${chain[i + 1]!} WHERE slug = ${chain[i]!}`;
+  }
+  await assert.rejects(mergeEntityProfiles(`${P}-c33`, `${P}-c0`, { actor: "test-chain" }), /longer than/);
+  await assert.rejects(
+    syncArticleEntities(`${P}-cn`, { monitored: [{ name: "C0", type: "company", slug: `${P}-c0` }] }),
+    /longer than/,
+    "写入也不能把链上的中间节点当终点",
+  );
+
+  // 两节点互指：环。
+  const a = `${P}-loop-a`;
+  const b = `${P}-loop-b`;
+  await sql`INSERT INTO entity_profiles (slug, name, entity_type) VALUES (${a}, 'A', 'company'), (${b}, 'B', 'company')`;
+  await sql`UPDATE entity_profiles SET merged_into = ${b} WHERE slug = ${a}`;
+  await sql`UPDATE entity_profiles SET merged_into = ${a} WHERE slug = ${b}`;
+  await assert.rejects(mergeEntityProfiles(a, b, { actor: "test-loop" }), /loops/);
+});
+
+test("回填脚本：空主体不算候选，游标跨页推进，dry run 只读", async () => {
+  const pending = [
+    { suffix: "p1", at: "2026-02-04T03:00:00Z" },
+    { suffix: "p2", at: "2026-02-03T03:00:00Z" },
+    { suffix: "p3", at: "2026-02-02T03:00:00Z" },
+    { suffix: "p4", at: "2026-02-01T03:00:00Z" },
+  ];
+  for (const [index, row] of pending.entries()) {
+    const id = `${P}-${row.suffix}`;
+    const at = new Date(row.at);
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
+      VALUES (${id}, ${RANSOM_SOURCE}, ${id}, ${`https://example.org/${id}`}, ${`待回填 ${row.suffix}`}, ${at}, ${at})`;
+    await sql`INSERT INTO publications (article_id, source_id, title, url, discovered_at, timeline_at, sort_at, visible_after,
+        selected, eligible, visibility, channel, tags)
+      VALUES (${id}, ${RANSOM_SOURCE}, ${`待回填 ${row.suffix}`}, ${`https://example.org/${id}`}, ${at}, ${at}, ${at}, ${at},
+        false, true, 'public', 'news', ${["勒索情报"]})`;
+    // 只写抽取结果，不调用 syncArticleEntities：这正是回填的候选形状。
+    await sql`INSERT INTO monitor_facts (article_id, monitor_key, dimension_type, occurred_on, country_codes, keywords, metrics, entities,
+        evidence_quotes, model, prompt_version)
+      VALUES (${id}, 'ransomware', 'incident', ${row.at.slice(0, 10)}::date, ${["US"]}, ${["LockBit"]}, '{}'::jsonb,
+        ${sql.json([{ name: `待回填主体${index + 1}`, type: "company", slug: `${P}-pending-${index + 1}` }] as never)}, '[]'::jsonb, 'stub', 'stub@1')`;
+  }
+  // 抽取到了事实，但一个主体都没抽到：不是候选。若算候选，它会永远占着第一页。
+  const empty = `${P}-empty`;
+  const emptyAt = new Date("2026-02-05T03:00:00Z");
+  await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
+    VALUES (${empty}, ${RANSOM_SOURCE}, ${empty}, ${`https://example.org/${empty}`}, '没有主体的报道', ${emptyAt}, ${emptyAt})`;
+  await sql`INSERT INTO publications (article_id, source_id, title, url, discovered_at, timeline_at, sort_at, visible_after,
+      selected, eligible, visibility, channel, tags)
+    VALUES (${empty}, ${RANSOM_SOURCE}, '没有主体的报道', ${`https://example.org/${empty}`}, ${emptyAt}, ${emptyAt}, ${emptyAt}, ${emptyAt},
+      false, true, 'public', 'news', ${["勒索情报"]})`;
+  await sql`INSERT INTO monitor_facts (article_id, monitor_key, dimension_type, occurred_on, country_codes, keywords, metrics, entities,
+      evidence_quotes, model, prompt_version)
+    VALUES (${empty}, 'ransomware', 'incident', '2026-02-05'::date, ${["US"]}, ${["LockBit"]}, '{}'::jsonb, '[]'::jsonb, '[]'::jsonb, 'stub', 'stub@1')`;
+
+  const script = path.join(import.meta.dirname, "..", "scripts", "backfill-entities.ts");
+  const run = (limit: number) => execFileSync(process.execPath, [script, "--dry-run", "--limit", String(limit)], { encoding: "utf8" });
+
+  const first = run(3);
+  assert.ok(first.includes(`${P}-p1`) && first.includes(`${P}-p2`) && first.includes(`${P}-p3`), first);
+  assert.ok(!first.includes(`${P}-p4`), "第一批只取 3 条");
+  assert.ok(!first.includes(empty), "零主体的报道不该占候选位");
+
+  // 游标越过第一页：第二次跑看得到第 4 条，且不会重复前三批之外的条目。
+  const second = run(10);
+  assert.ok(second.includes(`${P}-p4`), second);
+  assert.ok(!second.includes(empty), "跨页之后仍然不该出现零主体的报道");
+
+  // dry run 只读：候选仍然没有 article_entities 行。
+  const [untouched] = await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM article_entities WHERE article_id LIKE ${`${P}-p%`} OR article_id = ${empty}`;
+  assert.equal(untouched!.n, 0);
+});
+
+test("总页数封顶在接口上限，不再生成点开必 400 的页码", () => {
+  assert.equal(entityPageCount(0), 1);
+  assert.equal(entityPageCount(1), 1);
+  assert.equal(entityPageCount(1000), 50);
+  assert.equal(entityPageCount(1001), 50, "超过 1,000 条不再往下长");
+  assert.equal(entityPageCount(99_999), 50);
 });

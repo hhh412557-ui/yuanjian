@@ -68,14 +68,16 @@ function board(search: URLSearchParams): EntityBoardResponse {
       dimensions: [{ key: "ai-models", label: "模型", count: 3 }],
     },
   ].filter((entry) => !type || entry.type === type);
+  // `range=all` 用一个很大的总数：验证分页器不会画到第 51 页（接口在第 51 页回 400）。
+  const total = range === "all" ? 1000 : entries.length;
   return {
     type: (type as EntityBoardResponse["type"]) ?? null,
     topic: search.get("topic") ? { slug: search.get("topic")!, name: "勒索情报" } : null,
     range,
     entries,
-    total: entries.length,
+    total,
     page,
-    pageCount: 1,
+    pageCount: Math.max(1, Math.min(50, Math.ceil(total / 20))),
     pageSize: 20,
   };
 }
@@ -190,6 +192,14 @@ test("主体页 SSR：画像、维度筛选、进展时间轴与关联主体下�
   assert.equal($('a[href="/entities/akira"]').length, 2, "卡片芯片与关联主体都应指向 Akira");
   // 卡片芯片那一行带 z-10。
   assert.ok($(".relative.z-10 a[href=\"/entities/lockbit\"]").length >= 1, "芯片要压在整卡链接之上");
+});
+
+test("分页器封顶在接口上限：不画点开必 400 的第 51 页", async () => {
+  const response = await fetch(`${web.origin}/entities?range=all`);
+  assert.equal(response.status, 200, web.logs());
+  const $ = cheerio.load(await response.text());
+  assert.equal($('a[href*="page=51"]').length, 0, "第 51 页点开必然 400，不该出现");
+  assert.ok($('a[href="/entities?range=all&page=50"]').length >= 1, "第 50 页仍可到达");
 });
 
 test("已并走的主体 308 到目标；未知主体 404；非法参数 400，都不白屏", async () => {
