@@ -21,6 +21,7 @@ import { parseArgs } from "node:util";
 import { closeDb, sql } from "@yuanjian/backend/db";
 import { loadAnalyzeInput, runProfileScores, scoringProfileOf, waitsForPage } from "@yuanjian/backend/editorial/analyze";
 import { deskSourceIds } from "@yuanjian/backend/editorial/scoring-route";
+import { storeDomainScore } from "@yuanjian/backend/editorial/domain-score";
 import { completeReceipt } from "@yuanjian/backend/providers/receipts";
 import { publishArticle } from "@yuanjian/backend/publication/publish";
 import { SCORING_PROFILES, isScoringProfile, type ScoringProfileKey } from "@yuanjian/industry/scoring-profiles";
@@ -181,21 +182,17 @@ for (const [index, row] of rows.entries()) {
   };
   // 只补业务分三列。通用 score 与全局 selected 一字不动：它们是全站精选的座位，
   // 一条关务公告按 88 分坐进首页精选，对读 AI 的人是噪声（见 analyze.ts normalizeAnalysis）。
-  await sql`
-    UPDATE analyses SET
-      score_profile = ${profile},
-      score_axes = ${sql.json(domain.axes as never)},
-      domain_score = ${domain.score},
-      receipt_ids = ${[...new Set([...(previous?.receipt_ids ?? []), ...receiptIds])]},
-      output = ${sql.json(detail as never)}
-    WHERE id = ${row.analysis_id}`;
-  // 勒索档的历史文章多半是在打标签之前分析的：业务分补上了，但没有「勒索情报」标签，它就不在
-  // /topics/ransomware-intelligence 里（那个板块按标签列条目，见 publication/topics.ts）。只补这一个
-  // 标签——通用分与全局精选一字不动，回填不会把一条普通公告推进首页。
-  if (profile === "ransomware-monitor") {
-    await sql`UPDATE analyses SET tags = tags || '勒索情报'
-              WHERE id = ${row.analysis_id} AND NOT ('勒索情报' = ANY(tags))`;
-  }
+  //
+  // 勒索档的历史文章多半是在打标签之前分析的：没有「勒索情报」标签，它就不在
+  // /topics/ransomware-intelligence 里（那个板块按标签列条目）。标签与分数在**同一条** UPDATE 里
+  // 写（editorial/domain-score.ts）：分开写时后一条失败会留下「有业务分、不在板块里」的半成品。
+  await storeDomainScore(row.analysis_id, {
+    profile,
+    axes: domain.axes,
+    score: domain.score,
+    receiptIds: [...new Set([...(previous?.receipt_ids ?? []), ...receiptIds])],
+    output: detail,
+  });
   // The publication row is the reader-facing projection: refresh it so the site and the API see the score.
   await publishArticle(row.article_id);
   // 写入与投影都成功之后才结账：中途失败时这些回执仍是「已用未完成」，便于对账与重试。

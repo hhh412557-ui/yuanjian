@@ -453,3 +453,55 @@ test("总页数封顶在接口上限，不再生成点开必 400 的页码", () 
   assert.equal(entityPageCount(1001), 50, "超过 1,000 条不再往下长");
   assert.equal(entityPageCount(99_999), 50);
 });
+
+test("回填只认最新一条分析：旧主体残留不算候选，写不出关联的不占 --limit", async () => {
+  // 上一段测试留下的候选先清掉：这一段要的是确定的 --limit 1，不跟别的候选抢名额。
+  await sql`DELETE FROM articles WHERE id LIKE ${`${P}-p%`} OR id = ${`${P}-empty`}`;
+
+  const SCRIPT = path.join(import.meta.dirname, "..", "scripts", "backfill-entities.ts");
+  const linkCount = async (id: string) =>
+    (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM article_entities WHERE article_id = ${id}`)[0]!.n;
+
+  /** 建一篇只有发布投影、没有任何主体行的文章：回填的候选形状。 */
+  const awaiting = async (suffix: string, at: string): Promise<string> => {
+    const id = `${P}-${suffix}`;
+    const when = new Date(at);
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
+      VALUES (${id}, ${RANSOM_SOURCE}, ${id}, ${`https://example.org/${id}`}, ${`待回填 ${suffix}`}, ${when}, ${when})`;
+    await sql`INSERT INTO publications (article_id, source_id, title, url, discovered_at, timeline_at, sort_at, visible_after,
+        selected, eligible, visibility, channel, tags)
+      VALUES (${id}, ${RANSOM_SOURCE}, ${`待回填 ${suffix}`}, ${`https://example.org/${id}`}, ${when}, ${when}, ${when}, ${when},
+        false, true, 'public', 'news', ${["勒索情报"]})`;
+    return id;
+  };
+
+  // 最新、但抽取到的实体全都过不了清洗：候选，却一行也写不出来。
+  const bad = await awaiting("bad", "2026-01-25T03:00:00Z");
+  await sql`INSERT INTO monitor_facts (article_id, monitor_key, dimension_type, occurred_on, country_codes, keywords, metrics, entities,
+      evidence_quotes, model, prompt_version)
+    VALUES (${bad}, 'ransomware', 'incident', '2026-01-25'::date, ${["US"]}, ${["LockBit"]}, '{}'::jsonb,
+      ${sql.json([{ name: "某组织", type: "bogus_type", slug: "bad slug!" }] as never)}, '[]'::jsonb, 'stub', 'stub@1')`;
+
+  // 中间：旧的一条分析有 subjects，最新那条已经清空——拿旧分析判候选会让它永远占着前排。
+  const stale = await awaiting("stale", "2026-01-20T03:00:00Z");
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, subjects) VALUES (${stale}, 1, 'model', ${["openai"]})`;
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, subjects) VALUES (${stale}, 2, 'model', ${[]}::text[])`;
+
+  // 最旧：最新分析里有两个能归一的主体，这一篇才是真正该被回填的。
+  const valid = await awaiting("valid", "2026-01-10T03:00:00Z");
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, subjects) VALUES (${valid}, 1, 'model', ${["openai", "microsoft"]})`;
+
+  const run = (limit: number) => execFileSync(process.execPath, [SCRIPT, "--limit", String(limit)], { encoding: "utf8" });
+
+  // 一趟 --limit 1：跳过写不出关联的那篇（不占额度），回填较旧的有效文章。
+  const first = run(1);
+  assert.match(first, /backfilled 1 article\(s\) after scanning 2 candidate\(s\), 2 entity link\(s\) written/);
+  assert.equal(await linkCount(valid), 2, "较旧的有效文章应当被回填");
+  assert.equal(await linkCount(bad), 0);
+  assert.equal(await linkCount(stale), 0, "旧分析里的主体残留不该让这篇被回填");
+
+  // 再跑一趟：候选只剩写不出关联的那篇，零产出也算扫到底，不跨次停滞、也不清掉已回填的行。
+  const again = run(1);
+  assert.match(again, /backfilled 0 article\(s\) after scanning 1 candidate\(s\), 0 entity link\(s\) written/);
+  assert.equal(await linkCount(valid), 2, "已经回填过的条目不该被重跑清空");
+});

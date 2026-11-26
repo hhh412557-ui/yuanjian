@@ -8,7 +8,9 @@ import { closeDb, sql } from "@yuanjian/backend/db";
 import { upsertMaterial } from "@yuanjian/backend/content/materials";
 import { analyzeArticle, SCORE_SYSTEM, STRUCTURE_SYSTEM, scoreSystemFor } from "@yuanjian/backend/editorial/analyze";
 import { PREFILTER_SYSTEM, UNDERSTAND_SYSTEM } from "@yuanjian/backend/editorial/writing";
+import { storeDomainScore } from "@yuanjian/backend/editorial/domain-score";
 import { publishArticle } from "@yuanjian/backend/publication/publish";
+import { findTopic, topicEntry } from "@yuanjian/backend/publication/topics";
 import { SCORING_PROFILES, domainScore as computeDomainScore } from "@yuanjian/industry/scoring-profiles";
 
 const T = tag();
@@ -156,4 +158,54 @@ test("a customs article above its own threshold takes no seat in the site's sele
   const pub = await publicationOf(id);
   assert.deepEqual([pub.selected, pub.score, pub.reason], [false, null, null], "全站精选、通用分与推荐理由都不写给定制档条目");
   assert.ok((pub.domain_score ?? 0) > 0, "业务分照样进投影，定制主题的板子靠它排序");
+});
+
+// 回填（scripts/backfill-domain-scores.ts）走 storeDomainScore：业务分与板块标签写在同一句 UPDATE 里。
+// 分开写时后一条失败会留下「有业务分、不在板块里」的半成品，而那正是回填要修的问题。
+// `tags || '勒索情报'` 还会被 PostgreSQL 解析成 `anyarray || anyarray`，中文直接报
+// `malformed array literal`——所以这里要求真实执行一次 array_append。
+test("backfilling a ransomware score tags the report into its board in the same write", async () => {
+  const id = await article(RANSOM_SOURCE, "回填");
+  const at = new Date("2026-11-20T02:00:00Z");
+  // 历史行：分析写于「按档补标签」之前，tags 里没有勒索情报（analyze.ts 现在会自动补）。
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, tags, subjects, title_zh, summary_zh, selected, score)
+    VALUES (${id}, 1, 'model', 'pass', 'threat-intel', ${["勒索软件"]}, ${[]}::text[],
+            ${"勒索回填标题"}, ${"勒索回填摘要。"}, false, NULL)`;
+  const [analysis] = await sql<{ id: number; tags: string[] }[]>`
+    SELECT id, tags FROM analyses WHERE article_id = ${id} ORDER BY id DESC LIMIT 1`;
+  assert.ok(!analysis!.tags.includes("勒索情报"));
+  await publishArticle(id, { releasedAt: at });
+  const [before] = await sql<{ tags: string[] }[]>`SELECT tags FROM publications WHERE article_id = ${id}`;
+  assert.ok(!before!.tags.includes("勒索情报"), "回填之前这条不在勒索板块里");
+
+  const write = {
+    profile: "ransomware-monitor" as const,
+    axes: RANSOM_AXES,
+    score: 82,
+    receiptIds: [] as number[],
+    output: { backfilledAt: at.toISOString() },
+  };
+  await storeDomainScore(analysis!.id, write);
+  const [after] = await sql<{ tags: string[]; domain_score: number; score_profile: string }[]>`
+    SELECT tags, domain_score, score_profile FROM analyses WHERE id = ${analysis!.id}`;
+  assert.equal(after!.score_profile, "ransomware-monitor");
+  assert.equal(after!.domain_score, 82);
+  assert.equal(after!.tags.filter((tag) => tag === "勒索情报").length, 1, "array_append 追加了一次");
+
+  // 幂等：再回填一遍不会把同一个标签追加第二次（否则板块里会出现重复标签）。
+  await storeDomainScore(analysis!.id, write);
+  const [again] = await sql<{ tags: string[] }[]>`SELECT tags FROM analyses WHERE id = ${analysis!.id}`;
+  assert.equal(again!.tags.filter((tag) => tag === "勒索情报").length, 1);
+
+  await publishArticle(id, { releasedAt: at });
+  const [pub] = await sql<{ tags: string[]; domain_score: number }[]>`
+    SELECT tags, domain_score FROM publications WHERE article_id = ${id}`;
+  assert.ok(pub!.tags.includes("勒索情报"), "发布投影带上板块标签");
+  assert.equal(Number(pub!.domain_score), 82, "业务分照样进投影");
+
+  // 板块的读取口径确实把它算进来：listed 主题按标签 + eligible 列条目。
+  const topic = findTopic("ransomware-intelligence")!;
+  const [hit] = await sql<{ hit: number }[]>`
+    SELECT 1 AS hit FROM publications p WHERE p.article_id = ${id} AND ${topicEntry(topic, at)}`;
+  assert.equal(hit!.hit, 1, "回填之后这条应当在勒索板块里");
 });
