@@ -35,6 +35,8 @@ export default [
   route("topics", "routes/topics.tsx"),
   route("topics/:slug", "routes/topic.tsx", { id: "topic" }),
   route("topics/:slug/page/:page", "routes/topic.tsx", { id: "topic-page" }),
+  // 行业监控看板（PRD §4.4）：与信息流平行的直达路由，主题页顶部的双 Tab 指向它。
+  route("monitors/:key", "routes/monitor.tsx", { id: "monitor" }),
   route("trial", "routes/trial.tsx"),
   route("skills", "routes/skills.tsx"),
   route("about", "routes/about.tsx"),

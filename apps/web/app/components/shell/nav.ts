@@ -2,6 +2,7 @@
 // and the site's modules'.
 import type { ReactNode } from "react";
 import { subjectAfter, withSubject } from "@yuanjian/site";
+import { monitorKeyOfTopic } from "@yuanjian/contracts/site";
 import { webModules } from "../../site-modules";
 import {
   IconAlert, IconBolt, IconBookmark, IconChart, IconDoc, IconEye, IconFlame, IconGrid, IconHeart, IconHistory, IconList, IconMessage, IconPlug, IconShield, IconSparkles, IconUser,
@@ -80,6 +81,12 @@ export function sidebar(): Array<{ title: string; items: NavItem[] }> {
 export function sidebarIsActive(item: NavItem, pathname: string): boolean {
   if (item.end) return pathname === item.to;
   if (item.to === "/daily") return /^\/(daily|security-daily|weekly|monthly)(\/|$)/.test(pathname);
+  // 监控看板挂在主题频道上：停在 /monitors/<key> 时，对应主题那一行保持高亮。看板不单独占一行侧栏——
+  // 特色频道已经排到首屏边缘，再加两项会把「关税与合规」挤出可视区。
+  if (item.to.startsWith("/topics/")) {
+    const monitor = monitorKeyOfTopic(item.to.slice("/topics/".length));
+    if (monitor && (pathname === `/monitors/${monitor}` || pathname.startsWith(`/monitors/${monitor}/`))) return true;
+  }
   return pathname === item.to || pathname.startsWith(`${item.to}/`);
 }
 

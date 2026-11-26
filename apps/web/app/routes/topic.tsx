@@ -1,11 +1,12 @@
 import { REPORTS, SITE, topicScoreMode } from "@yuanjian/site";
 import { Link, redirect, useLoaderData } from "react-router";
 import type { Route } from "./+types/topic";
-import type { TopicPage } from "@yuanjian/contracts/site";
+import { monitorKeyOfTopic, type TopicPage } from "@yuanjian/contracts/site";
 import { cachedPage, loadOr404 } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, titled, topicLd } from "../lib/seo";
 import { DayList, Pagination } from "../features/feed/DayList";
+import { MonitorTabs } from "../features/monitor/MonitorTabs";
 import { BrandMark } from "../components/BrandMark";
 import { EmptyState } from "../components/ui/Page";
 import { IconArrowLeft } from "../components/icons";
@@ -86,6 +87,8 @@ export default function TopicRoute() {
   const { data } = useLoaderData<typeof loader>();
   const { topic, items, page, pageCount, pageSize } = data;
   const parts = partsOf(data);
+  // 挂了监控域的主题（勒索、关税）在信息流旁边多一个「监控看板」入口；映射来自 industry/monitors.ts。
+  const monitor = monitorKeyOfTopic(topic.slug);
   const href = (p: number) => (p <= 1 ? `/topics/${topic.slug}` : `/topics/${topic.slug}/page/${p}`);
   const first = (page - 1) * pageSize + 1;
   const last = first + items.length - 1;
@@ -126,6 +129,8 @@ export default function TopicRoute() {
           )}
         </div>
       </header>
+
+      {monitor && <MonitorTabs monitorKey={monitor} active="feed" className="my-4" />}
 
       {parts.map((p) => (
         <div key={`${p.key}:${topic.slug}`} className="mb-8">

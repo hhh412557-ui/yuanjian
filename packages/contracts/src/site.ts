@@ -590,8 +590,35 @@ export function isIsoCountryCode(value: string): boolean {
  * 监控域的键。定义在 `industry/monitors.ts`（那里还有每个域的维度闭集、指标与面板），
  * 这里只是把它转给前端：界面不该自己再抄一份域名。
  */
-import type { MonitorKey } from "@yuanjian/industry/monitors";
+import { MONITORS, type MonitorKey } from "@yuanjian/industry/monitors";
 export type { MonitorKey };
+
+/**
+ * 监控域 ↔ 主题的映射，取自 `industry/monitors.ts` 的 `topicSlug`：主题页据此决定顶部要不要
+ * 「监控看板」这个 Tab，看板据此找回信息流地址。页面里不硬编码 slug，加一个域只改 industry。
+ */
+export const MONITOR_TOPIC_SLUGS: Readonly<Record<MonitorKey, string>> = {
+  ransomware: MONITORS.ransomware.topicSlug,
+  customs: MONITORS.customs.topicSlug,
+};
+
+const MONITOR_KEYS = Object.keys(MONITOR_TOPIC_SLUGS) as MonitorKey[];
+
+/** 一个主题挂着的监控域；没有看板的主题返回 null（主题页据此决定要不要画双 Tab）。 */
+export function monitorKeyOfTopic(slug: string | null | undefined): MonitorKey | null {
+  if (!slug) return null;
+  return MONITOR_KEYS.find((key) => MONITOR_TOPIC_SLUGS[key] === slug) ?? null;
+}
+
+/** 该主题的信息流地址：看板上「信息流」这个 Tab 指向它。 */
+export function topicPathOfMonitor(key: MonitorKey): string {
+  return `/topics/${MONITOR_TOPIC_SLUGS[key]}`;
+}
+
+/** 该监控域看板的地址：主题页上「监控看板」这个 Tab 指向它。 */
+export function monitorPath(key: MonitorKey): string {
+  return `/monitors/${key}`;
+}
 
 /** 看板的时间窗（PRD §4.4）；`all` 是全部历史。 */
 export type MonitorRange = "7d" | "30d" | "90d" | "all";
