@@ -1,21 +1,12 @@
 // 组件 4 · 高频词云 + 活跃主体（PRD §4.4）：关键词按词频映射字号，点一个词筛底部列表；
-// 主体做成芯片，点一下筛 `entity=<slug>`（Phase 4 的主体进展页接管这个 slug）。
+// 主体做成芯片，点一下筛 `entity=<slug>`，旁边的「进展」直接进主体进展页（PRD §5.3）——
+// 看板回答「这段时间这个主体出现了几次」，主体进展页回答「它的来龙去脉是什么」。
 //
 // 词云用 flex 换行而不是真的随机散布：词条可点、可聚焦、读屏能按顺序读出，字号就是唯一的权重。
-import type { MonitorEntityCount, MonitorKeywordCount } from "@yuanjian/contracts/site";
+import { ENTITY_TYPE_LABELS, type MonitorEntityCount, type MonitorKeywordCount } from "@yuanjian/contracts/site";
 import { IntentLink } from "../../components/ui/IntentLink";
 import { monitorHref, toggle, type MonitorView } from "./params";
 import { Panel, PanelEmpty } from "./parts";
-
-/** 主体类型的界面名字：与 `industry/monitors.ts` 的六类一一对应（那里是落库的键，这里是显示）。 */
-const ENTITY_TYPE_LABELS: Record<string, string> = {
-  company: "企业",
-  agency: "机构",
-  threat_actor: "组织",
-  product_material: "品种",
-  industry_sector: "行业",
-  regulation_cve: "漏洞/法规",
-};
 
 export function WordCloudChart({
   keywords, entities, view, monitorKey,
@@ -64,15 +55,23 @@ export function WordCloudChart({
             {entities.map((entity) => {
               const active = view.entity === entity.slug;
               return (
-                <li key={entity.slug}>
+                <li key={entity.slug} className="flex items-center gap-1">
                   <IntentLink
                     to={monitorHref(monitorKey, view, toggle(view, "entity", entity.slug))}
                     aria-current={active ? "true" : undefined}
-                    title={`${entity.name} · ${ENTITY_TYPE_LABELS[entity.type] ?? entity.type} · ${entity.count} 条${active ? "（点击取消）" : ""}`}
+                    title={`${entity.name} · ${ENTITY_TYPE_LABELS[entity.type as keyof typeof ENTITY_TYPE_LABELS] ?? entity.type} · ${entity.count} 条${active ? "（点击取消）" : ""}`}
                     className={`chip gap-1.5 ${active ? "border-accent/45 bg-accent-soft text-accent" : ""}`}
                   >
                     <span className="max-w-[10em] truncate font-medium">{entity.name}</span>
                     <span className="num text-[11px] text-ink-4">{entity.count}</span>
+                  </IntentLink>
+                  {/* 双动作：芯片筛看板，这里进主体进展页。两个地址都在页面上，读者不必先筛再看。 */}
+                  <IntentLink
+                    to={`/entities/${encodeURIComponent(entity.slug)}`}
+                    title={`看 ${entity.name} 的主体进展`}
+                    className="shrink-0 rounded px-1 py-0.5 text-[11.5px] text-ink-4 transition-colors hover:text-accent"
+                  >
+                    进展
                   </IntentLink>
                 </li>
               );

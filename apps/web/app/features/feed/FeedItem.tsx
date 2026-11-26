@@ -14,6 +14,7 @@ import { CardCover, MediaThumbs, SourceLine, StarButton } from "./parts";
 import { GroupButton, GroupSources } from "./ReadingGroup";
 import { ItemFeedbackBar } from "./ItemFeedbackBar";
 import { QuotedLine } from "../item/QuotedPost";
+import { EntityChips } from "../entities/EntityChips";
 import { rememberPreview } from "../item/preview";
 
 export interface FeedItemProps {
@@ -118,6 +119,10 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
       {isX && item.x!.media.length > 0 && <MediaThumbs media={item.x!.media} className="mt-2.5" />}
       {isX && item.x!.quoted?.text && <QuotedLine quoted={item.x!.quoted} />}
       {!isX && item.cover && <CardCover cover={item.cover} className="mt-2.5 lg:mt-3" />}
+
+      {/* 主体芯片：点进 /entities/:slug。这一行自带 relative z-10，否则整卡链接（标题的
+          after:inset-0）会盖在上面，芯片看着可点、点下去却换了页面。 */}
+      <EntityChips entities={item.entities} className="mt-2" />
 
       {(tags.length > 0 || (showTags && item.category && !showTopicBadge)) && (
         <div className="relative z-10 mt-2 hidden flex-wrap gap-x-2.5 gap-y-1 text-[12px] text-ink-4 lg:flex">

@@ -59,6 +59,12 @@ export interface ItemSummary {
    * 通用档的条目没有这一项——此时 `score` 仍是它唯一的分。
    */
   domainScore?: DomainScoreView | null;
+  /**
+   * 条目里的主体（entity_profiles），供卡片直接渲染可点击的主体超链接。只有批量读过
+   * article_entities 的出口才带这一项（主体进展页、监控看板、条目详情）；读不到就是没有，
+   * 不按标题猜一个出来。
+   */
+  entities?: EntityRef[];
 }
 
 /** 一条定制条目的业务分：档名、0–100 的分，以及构成它的五轴（详情页画条形图）。 */
@@ -99,7 +105,7 @@ export const SCORING_AXES: Record<string, { profile: string; order: number; labe
 };
 
 /** The fields rendered by a site feed card; full original text lives in the item detail. */
-export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "domainScore"> {
+export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "domainScore" | "entities"> {
   x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "media"> & {
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;
@@ -712,3 +718,92 @@ export interface MonitorOverviewResponse {
   pageCount: number;
   pageSize: number;
 }
+
+// 主体进展（PRD §5）：同一份 entity_profiles / article_entities 的分类榜、详情与关联主体。
+
+/** 主体类型的键，与 `industry/monitors.ts` 的 MONITOR_ENTITY_TYPES、库里 CHECK 的三处一致。 */
+import { MONITOR_ENTITY_TYPES, type MonitorEntityType } from "@yuanjian/industry/monitors";
+
+export type EntityType = MonitorEntityType;
+
+export const ENTITY_TYPES: readonly EntityType[] = MONITOR_ENTITY_TYPES;
+
+/** 界面上的类型名：分类榜的 Tab 与卡片上的类型标签共用这一份。 */
+export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
+  company: "企业/厂商",
+  agency: "政府/监管",
+  threat_actor: "攻击组织",
+  product_material: "产品/品种",
+  industry_sector: "行业/领域",
+  regulation_cve: "法规/漏洞",
+};
+
+/** 路由与接口共用的一关：认不出来的类型不是「全部」，是坏参数。 */
+export function isEntityType(value: string): value is EntityType {
+  return (ENTITY_TYPES as readonly string[]).includes(value);
+}
+
+/** 卡片上的主体链接：只带渲染一个 `<Link to={/entities/${slug}}>` 所需的字段。 */
+export interface EntityRef {
+  slug: string;
+  name: string;
+  type: EntityType;
+}
+
+/**
+ * 主体 slug 的形状：允许中日韩等文种（原文里的机构名常常没有通行英文写法），不接受空白与标点。
+ * 落库（editorial/entity-sync.ts）、读取（publication/entities.ts）与接口参数共用这一条。
+ */
+export const ENTITY_SLUG = /^[\p{L}\p{N}][\p{L}\p{N}-]{0,63}$/u;
+
+export function isEntitySlug(value: string): boolean {
+  return ENTITY_SLUG.test(value);
+}
+
+/** 分类榜的一行：主体、动态数、最新一条进展，以及关联维度标签。 */
+export interface EntityBoardEntry extends EntityRef {
+  /** 时间窗内与该主体相关的公开条目数（按条目计，不按报道源计）。 */
+  count: number;
+  /** 时间窗内最新一条进展的标题与时间；一条都没有时为 null。 */
+  latestTitle: string | null;
+  latestAt: string | null;
+  /** 关联维度（业务维度键与中文名），按条数取前几个；没有维度信息的条目按分类计。 */
+  dimensions: Array<{ key: string; label: string; count: number }>;
+}
+
+export interface EntityBoardResponse {
+  /** 生效中的类型筛选；null 是「全部类型」。 */
+  type: EntityType | null;
+  /** 生效中的主题筛选。 */
+  topic: TopicLink | null;
+  range: MonitorRange;
+  entries: EntityBoardEntry[];
+  /** 时间窗内出现过的全部主体数（分页用）。 */
+  total: number;
+  page: number;
+  pageCount: number;
+  pageSize: number;
+}
+
+/** 关联主体：与当前主体在同一批公开条目里共同出现的次数。 */
+export interface EntityRelated extends EntityRef {
+  count: number;
+}
+
+/**
+ * 主体进展页的一次读取：画像、维度分布、按事件聚簇去重后的进展时间轴，以及关联主体。
+ * `filters.dim` 是生效中的维度键（落库的那一个），不是卡片上的中文名。
+ */
+export interface EntityDetailResponse extends EntityRef {
+  aliases: string[];
+  description: string | null;
+  totals: { count: number; firstAt: string | null; lastAt: string | null };
+  dimensions: MonitorDimensionCount[];
+  filters: { dim: string | null };
+  items: FeedItemSummary[];
+  related: EntityRelated[];
+  page: number;
+  pageCount: number;
+  pageSize: number;
+}
+

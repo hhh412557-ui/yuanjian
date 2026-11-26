@@ -21,6 +21,9 @@ export default [
   route("items/:id", "routes/item.tsx"),
   route("items/:id/original", "routes/item-original.tsx", { id: "item-original" }),
   route("hot", "routes/hot.tsx"),
+  // 主体进展（PRD §5.3）：分类榜与单个主体的进展脉络，卡片与看板上的主体芯片都指向这里。
+  route("entities", "routes/entities.tsx"),
+  route("entities/:slug", "routes/entity.tsx", { id: "entity" }),
   route("story/:publicId", "routes/story.tsx"),
   route("daily", "routes/report-latest.tsx", { id: "daily-latest" }),
   route("daily/archive", "routes/daily-archive.tsx"),

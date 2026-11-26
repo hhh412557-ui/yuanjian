@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { REPO_ROOT } from "@yuanjian/backend/config";
 import { closeDb, sql } from "@yuanjian/backend/db";
+import { syncTaxonomyEntities } from "@yuanjian/backend/editorial/entity-sync";
 import { assertSupportedConfig } from "@yuanjian/backend/sources/config-keys";
 
 interface SeedSource {
@@ -37,4 +38,8 @@ for (const s of sources) {
   added += inserted.length;
 }
 console.log(`sources: ${added} added, ${sources.length - added} already there`);
+// 预设主体（industry/taxonomy.ts 的 ENTITIES）跟着 seed 一起落库：主体进展榜上，一家公司不必等
+// 有新报道才出现。幂等，后台调过的名字与别名不会被覆盖。
+const entities = await syncTaxonomyEntities();
+console.log(`entity profiles: ${entities} added`);
 await closeDb();

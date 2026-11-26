@@ -8,6 +8,7 @@ import { sha256, stableJson } from "../lib/ids.ts";
 import { collapseWhitespace } from "../lib/text.ts";
 import type { XPostData } from "../content/materials.ts";
 import { originalPostCopy } from "../content/posts.ts";
+import { syncArticleEntities } from "../editorial/entity-sync.ts";
 import { itemUrl } from "./links.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
 import { enqueue, QUEUES, shutdownSignal } from "../jobs/queue.ts";
@@ -426,6 +427,10 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   let ledger = await settleSeats(tx, membership?.fact_id ?? null, articleId, now);
   if (previous?.fact_id && previous.fact_id !== membership?.fact_id) await settleSeats(tx, previous.fact_id, null, now);
   ledger = (await syncLedger(tx, articleId, now)) ?? ledger;
+
+  // 主体投影跟着发布走（PRD §5.2）：分析给出的 subjects 落成 article_entities，读者在卡片和
+  // 主体进展页上点得到。重跑过的分析会覆盖这篇的旧主体，不留上一版的判断。
+  await syncArticleEntities(articleId, { subjects: analysis?.subjects ?? null, db: tx });
 
   const wasPublic = !!previous && previous.visibility !== "withdrawn" && previous.eligible;
   const reduced =

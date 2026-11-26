@@ -83,6 +83,8 @@ const OWNERS: Record<string, string> = {
   deliveries: "notify/",
   facts: "events/", fact_articles: "events/", stories: "events/", story_signals: "events/", story_aliases: "events/", story_links: "events/",
   story_digests: "events/", grouping_decisions: "events/", grouping_overrides: "events/",
+  // 主体归一化只有一处写入口：别名合并要同时改 merged_into 与 article_entities，分散写会漏一边。
+  entity_profiles: "editorial/entity-sync.ts", article_entities: "editorial/entity-sync.ts",
   audit_log: "audit.ts",
 };
 

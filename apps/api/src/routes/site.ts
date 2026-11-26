@@ -3,7 +3,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isCategoryKey, isChannelKey, type CategoryKey, type ChannelKey } from "@yuanjian/contracts/taxonomy";
 import type { ReportIndexResponse, ReportLatestPage, ReportNavigationResponse, SearchSuggestions, SiteContact } from "@yuanjian/contracts/site";
-import { isIsoCountryCode, MONITOR_RANGE_LABELS, type MonitorRange } from "@yuanjian/contracts/site";
+import { isEntitySlug, isEntityType, isIsoCountryCode, MONITOR_RANGE_LABELS, type MonitorRange } from "@yuanjian/contracts/site";
 import { dimensionOf, isMonitorKey, MONITORS } from "@yuanjian/industry/monitors";
 import { InvalidCursorError } from "@yuanjian/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail } from "@yuanjian/backend/publication/detail";
@@ -18,6 +18,8 @@ import { loadSiteStats } from "@yuanjian/backend/site/stats";
 import { itemAvailability } from "@yuanjian/backend/publication/availability";
 import { listTopicSummaries, loadTopicPage, topicBrowseLinks } from "@yuanjian/backend/publication/topics";
 import { loadMonitorOverview, MONITOR_MAX_PAGE } from "@yuanjian/backend/publication/monitors";
+import { ENTITY_MAX_PAGE, isEntityDimension, loadEntityBoard, loadEntityDetail } from "@yuanjian/backend/publication/entities";
+import { findTopic } from "@yuanjian/backend/publication/topics";
 import { registerFeedback } from "./feedback.ts";
 import { registerItemFeedback } from "./item-feedback.ts";
 import { loadHot, loadStoryDetail, resolveStory } from "@yuanjian/backend/publication/stories";
@@ -188,6 +190,39 @@ export function registerSite(app: FastifyInstance) {
 
   registerFeedback(app);
   registerItemFeedback(app);
+
+  // 主体进展（PRD §5.3）：分类榜与主体页。非法参数一律 400，不静默退回「全部」——
+  // 一个拼错的 type 显示成全体主体，读者会以为自己筛过了。
+  app.get("/api/site/entities", siteHandler(async (req, reply) => {
+    const q = looseQuery(req);
+    const type = q.type?.trim() || null;
+    if (type && !isEntityType(type)) throw new BadRequest("invalid type");
+    const topic = q.topic?.trim() || null;
+    if (topic && !findTopic(topic)) throw new BadRequest("invalid topic");
+    const requested = q.range ?? "30d";
+    if (!Object.hasOwn(MONITOR_RANGE_LABELS, requested)) throw new BadRequest("invalid range");
+    const page = q.page === undefined ? 1 : Number(q.page);
+    if (!Number.isInteger(page) || page < 1 || page > ENTITY_MAX_PAGE) throw new BadRequest("invalid page");
+    const data = await loadEntityBoard({ type, topic, range: requested as MonitorRange, page });
+    return sendJsonWithEtag(req, reply, data, { etagPrefix: "entities", cacheControl: "public, max-age=60, s-maxage=60" });
+  }));
+
+  // 未知主体 404；已并走的主体 308 到目标（与 stories/:publicId 同一套），读者手里的旧链接不断。
+  app.get("/api/site/entities/:slug", siteHandler(async (req, reply) => {
+    const slug = (req.params as { slug: string }).slug;
+    if (!isEntitySlug(slug)) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "entity not found" });
+    const q = looseQuery(req);
+    const dim = q.dim?.trim() || null;
+    if (dim && !isEntityDimension(dim)) throw new BadRequest("invalid dim");
+    const page = q.page === undefined ? 1 : Number(q.page);
+    if (!Number.isInteger(page) || page < 1 || page > ENTITY_MAX_PAGE) throw new BadRequest("invalid page");
+    const result = await loadEntityDetail(slug, { dim, page });
+    if (result.kind === "merged") {
+      return reply.code(308).header("Location", `/api/site/entities/${result.target}`).header("Cache-Control", "public, max-age=300").send({ mergedInto: result.target });
+    }
+    if (result.kind === "not_found") return sendProblem(req, reply, { status: 404, code: "not_found", detail: "entity not found", cacheControl: "public, max-age=60" });
+    return sendJsonWithEtag(req, reply, result.detail, { etagPrefix: "entity", cacheControl: "public, max-age=60, s-maxage=60" });
+  }));
 
   app.get("/api/site/hot", siteHandler(async (req, reply) => {
     const data = await loadHot();

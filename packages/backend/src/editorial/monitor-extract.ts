@@ -27,6 +27,7 @@ import { modelFor } from "./models.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { loadAnalyzeInput, type AnalyzeInputArticle } from "./input.ts";
 import { scoringProfileOf, type RouteArticle } from "./scoring-route.ts";
+import { syncArticleEntities } from "./entity-sync.ts";
 import { MAX_BODY_CHARS } from "./writing.ts";
 import { enqueue, QUEUES } from "../jobs/queue.ts";
 
@@ -359,6 +360,9 @@ export async function extractMonitorFacts(articleId: string, opts: ExtractOption
         model = EXCLUDED.model, prompt_version = EXCLUDED.prompt_version, receipt_id = EXCLUDED.receipt_id,
         extracted_at = now()`;
     await completeReceipt(tx, res.receiptId);
+    // 抽取到的垂直主体（勒索组织、品种、机构）与这条报道的分析主体一起落成 article_entities：
+    // 主体进展页据此把「一次攻击」与「一个组织」连起来。
+    await syncArticleEntities(articleId, { monitored: facts.entities, db: tx });
   });
   return { articleId, monitor: routed, facts, model: res.model, promptVersion: MONITOR_PROMPT_VERSIONS[routed], receiptId: res.receiptId, reused: res.reused };
 }

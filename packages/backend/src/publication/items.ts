@@ -1,7 +1,7 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
 import { CATEGORY_KEYS, toPublicApiCategory, webCategoryMembers, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@yuanjian/contracts/taxonomy";
-import type { DomainScoreView, FeedItemSummary, ItemSummary, MediaView, XPostView } from "@yuanjian/contracts/site";
+import type { DomainScoreView, EntityRef, FeedItemSummary, ItemSummary, MediaView, XPostView } from "@yuanjian/contracts/site";
 import { LIST_RANK, POLICY } from "@yuanjian/site";
 import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
@@ -290,4 +290,38 @@ export async function seatHolders(rows: ItemRow[], now: Date, db: Db = sql): Pro
     WHERE p.fact_id IN ${db([...new Set(yielding.map((r) => r.fact_id!))])} AND ${seatedCondition(now)}`;
   const byFact = new Map(holders.map((h) => [Number(h.fact_id), { id: h.id, title: h.title }]));
   return new Map(yielding.flatMap((r) => (byFact.has(Number(r.fact_id)) ? [[r.id, byFact.get(Number(r.fact_id))!] as const] : [])));
+}
+
+/** 一张卡片最多挂几个主体：再多就把标题挤没了，读者也点不过来。 */
+const CARD_ENTITIES = 6;
+
+/**
+ * 一批条目的公开主体，一次查询取回（绝不按条目逐个查）。归并走掉的主体（`merged_into` 非空）
+ * 不再出现——它的条目已经搬到目标主体上。分析给出的主体排在监控抽取的主体之前。
+ */
+export async function entitiesOfArticles(ids: readonly string[], db: Db = sql): Promise<Map<string, EntityRef[]>> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return new Map();
+  const rows = await db<{ article_id: string; slug: string; name: string; type: string; role: string | null }[]>`
+    SELECT ae.article_id, ep.slug, ep.name, ep.entity_type AS type, ae.role
+    FROM article_entities ae JOIN entity_profiles ep ON ep.slug = ae.entity_slug
+    WHERE ae.article_id = ANY(${unique}::text[]) AND ep.merged_into IS NULL
+    ORDER BY ae.article_id, coalesce(ae.role = 'subject', false) DESC, ae.confidence DESC NULLS LAST, ep.name`;
+  const byArticle = new Map<string, EntityRef[]>();
+  for (const row of rows) {
+    const refs = byArticle.get(row.article_id) ?? [];
+    if (refs.length < CARD_ENTITIES) refs.push({ slug: row.slug, name: row.name, type: row.type as EntityRef["type"] });
+    byArticle.set(row.article_id, refs);
+  }
+  return byArticle;
+}
+
+/** 给一批卡片挂上它们的公开主体；读不到就是没有这一项，不按标题猜一个主体出来。 */
+export async function attachEntities(items: FeedItemSummary[], db: Db = sql): Promise<FeedItemSummary[]> {
+  if (!items.length) return items;
+  const byArticle = await entitiesOfArticles(items.map((item) => item.id), db);
+  return items.map((item) => {
+    const entities = byArticle.get(item.id);
+    return entities?.length ? { ...item, entities } : item;
+  });
 }

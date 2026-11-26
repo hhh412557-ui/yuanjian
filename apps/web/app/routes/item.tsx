@@ -430,6 +430,17 @@ function ItemView({ item }: { item: SiteItemDetail }) {
           </div>
         </RailSection>
       )}
+      {item.entities && item.entities.length > 0 && (
+        <RailSection title="主体">
+          <div className="flex flex-wrap gap-1.5">
+            {item.entities.map((entity) => (
+              <Link viewTransition key={entity.slug} to={`/entities/${encodeURIComponent(entity.slug)}`} className="chip hover:text-accent">
+                {entity.name}
+              </Link>
+            ))}
+          </div>
+        </RailSection>
+      )}
       {item.tags.length > 0 && (
         <RailSection title="标签">
           <div className="flex flex-wrap gap-1.5">
@@ -579,8 +590,13 @@ function ItemView({ item }: { item: SiteItemDetail }) {
             <span> · {hostOf(item.links.original)}</span>
           </p>
 
-          {(item.topics.length > 0 || item.tags.length > 0) && (
+          {(item.topics.length > 0 || item.tags.length > 0 || (item.entities?.length ?? 0) > 0) && (
             <div className="mt-4 flex flex-wrap gap-1.5 lg:hidden">
+              {item.entities?.map((entity) => (
+                <Link viewTransition key={entity.slug} to={`/entities/${encodeURIComponent(entity.slug)}`} className="chip hover:text-accent">
+                  {entity.name}
+                </Link>
+              ))}
               {item.topics.map((t) => (
                 <Link viewTransition key={t.slug} to={`/topics/${t.slug}`} className="chip">
                   {t.name}

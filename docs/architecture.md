@@ -90,7 +90,7 @@ flowchart LR
 
 | 地址 | 内容 |
 |---|---|
-| `/` `/all` `/hot` `/topics` `/daily` `/weekly` `/monthly` | 精选、全部动态、热门事件、主题、日报周报月报 |
+| `/` `/all` `/hot` `/entities` `/topics` `/daily` `/weekly` `/monthly` | 精选、全部动态、热门事件、主体进展（按主体看演进脉络）、主题、日报周报月报 |
 | `/feed.xml` `/feed/full.xml` `/feed/all.xml` `/feed/daily.xml` `/feed/weekly.xml` `/feed/monthly.xml` | RSS：精选、精选全文、全部、日报、周报、月报；另有按分类的 `/feed/category/<key>.xml` 和分类全文版 `/feed/full/category/<key>.xml` |
 | `/api/v1/` | 公开 API，文档在 `/openapi-v1.json`；给 Agent 读的 Markdown 从 `/api/v1/agent` 开始；说明页在 `/agent` |
 | `/api/mcp` | MCP 服务：无 Token 时提供主题初始化工具；完成画像并带 Token 重连后提供最新、搜索、热点、事件、日报、周报、月报工具，工具名前缀是 `site/site.ts` 的 `mcpPrefix` |

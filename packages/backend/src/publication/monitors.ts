@@ -17,7 +17,7 @@ import type {
 } from "@yuanjian/contracts/site";
 import { dimensionLabel, isMonitorKey, MONITORS, type Monitor } from "@yuanjian/industry/monitors";
 import { sql } from "../db.ts";
-import { ITEM_COLUMNS, ITEM_FROM, toFeedItemSummary, type ItemRow } from "./items.ts";
+import { attachEntities, ITEM_COLUMNS, ITEM_FROM, toFeedItemSummary, type ItemRow } from "./items.ts";
 import { findTopic, topicEntry } from "./topics.ts";
 
 export const MONITOR_PAGE_SIZE = 20;
@@ -166,6 +166,8 @@ export async function loadMonitorOverview(query: MonitorQuery): Promise<MonitorO
   const metrics: MonitorMetricView[] = monitor.metrics.map(({ key, label, unit }) => ({ key, label, unit }));
   // 回给界面的条件是「生效中的那一条」：维度给中文名（卡片上的字），主体给 slug（它的链接用它）。
   const filters: MonitorFilters = { dim: drill.dim ? dimensionLabel(monitor, drill.dim) : null, country: drill.country, kw: drill.kw, entity: drill.entity };
+  // 明细卡片上的主体芯片要能点进主体进展页：一次批量查询挂上，不按条目逐个查。
+  const items = await attachEntities(itemRows.map(toFeedItemSummary));
 
   return {
     key: monitor.key,
@@ -180,7 +182,7 @@ export async function loadMonitorOverview(query: MonitorQuery): Promise<MonitorO
     countries: countryRows.map((row): MonitorCountryCount => ({ code: row.code, count: row.count })),
     keywords: keywordRows.map((row): MonitorKeywordCount => ({ keyword: row.keyword, count: row.count })),
     topEntities: entityRows.map((row): MonitorEntityCount => ({ slug: row.slug, name: row.name, type: row.type, count: row.count })),
-    items: itemRows.map(toFeedItemSummary),
+    items,
     page,
     pageCount: Math.max(1, Math.ceil(totals.events / MONITOR_PAGE_SIZE)),
     pageSize: MONITOR_PAGE_SIZE,

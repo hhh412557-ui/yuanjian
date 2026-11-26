@@ -12,6 +12,7 @@ import { contentChain, overrideFields, rerun, searchContent, setSeoIndexed, setV
 import { listIntelligence } from "@yuanjian/backend/admin/intelligence";
 import { releasesOverview } from "@yuanjian/backend/admin/releases";
 import { detachFromFact, mergeStories } from "@yuanjian/backend/events/corrections";
+import { mergeEntityProfiles } from "@yuanjian/backend/editorial/entity-sync";
 import { banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@yuanjian/backend/admin/feedback";
 import { exportItemFeedbackJsonl, itemFeedbackStats } from "@yuanjian/backend/admin/item-feedback";
 import { requeueFailedArticles, runsOverview } from "@yuanjian/backend/admin/runs";
@@ -72,6 +73,16 @@ export function registerAdmin(app: FastifyInstance) {
   app.post("/api/admin/stories/merge", adminHandler(async (req, _reply, admin) => {
     const b = body<{ from: number; into: number; reason: string }>(req);
     return mergeStories(Number(b.from), Number(b.into), b.reason, actorOf(admin));
+  }));
+
+  // 主体别名合并（PRD §5.2）：把 fromSlug 并进 toSlug，引用一起搬过去，写成一条审计。
+  // 自己并自己、会形成环的合并是坏请求（400）；任一侧不存在是 404。
+  app.post("/api/admin/entities/merge", adminHandler(async (req, reply, admin) => {
+    const b = body<{ fromSlug?: string; toSlug?: string; reason?: string }>(req);
+    const result = await mergeEntityProfiles(String(b.fromSlug ?? ""), String(b.toSlug ?? ""), {
+      actor: actorOf(admin), reason: b.reason ?? null, requestId: String(req.headers["idempotency-key"] ?? "") || null,
+    });
+    return orNotFound(req, reply, result);
   }));
 
   // Feedback
