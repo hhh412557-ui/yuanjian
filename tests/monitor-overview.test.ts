@@ -156,6 +156,30 @@ test("组合下钻：维度卡不会被自己清空，其余面板跟着维度�
   assert.equal(past.page, 5);
 });
 
+test("没有事件日的条目按条目的北京日归到趋势与时间窗里", async () => {
+  const id = `${PREFIX}-noday`;
+  // UTC 还是 3 月 8 日，北京已是 3 月 9 日 01:30：按 UTC 归日会把它画到前一天，读者看到的
+  // 那根柱子就是错的。
+  const at = "2026-03-08T17:30:00Z";
+  await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
+    VALUES (${id}, ${SOURCE}, ${id}, ${`https://example.org/${id}`}, 'RansomHub 新增受害者', ${at}::timestamptz, ${at}::timestamptz)`;
+  await sql`INSERT INTO publications (article_id, source_id, title, url, discovered_at, timeline_at, sort_at, visible_after,
+      selected, eligible, visibility, channel, tags, score_profile, domain_score)
+    VALUES (${id}, ${SOURCE}, 'RansomHub 新增受害者', ${`https://example.org/${id}`}, ${at}::timestamptz, ${at}::timestamptz,
+      ${at}::timestamptz, ${at}::timestamptz, false, true, 'public', 'news', ${["勒索情报"]}, 'ransomware-monitor', 60)`;
+  // 抽取没有给出事件日：读取时退回条目的发布时间。
+  await sql`INSERT INTO monitor_facts (article_id, monitor_key, dimension_type, occurred_on, country_codes, keywords, metrics, entities,
+      evidence_quotes, model, prompt_version)
+    VALUES (${id}, 'ransomware', 'leak', NULL, ${["JP"]}, ${["RansomHub"]}, '{}'::jsonb, '[]'::jsonb, '[]'::jsonb, 'stub', 'stub@1')`;
+
+  const data = (await loadMonitorOverview({ key: "ransomware", range: "7d", now: NOW }))!;
+  const ninth = data.trend.find((point) => point.day === "2026-03-09")!;
+  assert.equal(ninth.count, 3, "两条自有事件日的 + 这条回退到北京日的");
+  assert.equal(data.trend.find((point) => point.day === "2026-03-08")!.count, 1, "按 UTC 归日会变成 2 条");
+  assert.equal(data.countries.find((country) => country.code === "JP")?.count, 1);
+  assert.ok(data.items.some((item) => item.id === id), "明细里也看得到它");
+});
+
 test("时间窗的起点按北京日算，7 天含今天在内的 7 个自然日", () => {
   assert.equal(monitorSince("7d", new Date("2026-03-10T04:00:00Z")), "2026-03-04");
   // 北京时间已过零点（UTC 16:00 之后就是北京的次日），起点跟着北京日走。
@@ -183,6 +207,12 @@ test("接口层：未知域名 404；非法 range / page / 下钻值 400，不�
     ["/api/site/monitors/ransomware/overview?page=abc", "page"],
     ["/api/site/monitors/ransomware/overview?dim=不存在的维度", "dim"],
     ["/api/site/monitors/ransomware/overview?country=USA", "country"],
+    // ZZ（未知）与 EU（机构）能过「两位大写」的形状检查，却不是 ISO 3166-1 国家码，地图上画不出来。
+    ["/api/site/monitors/ransomware/overview?country=ZZ", "country"],
+    ["/api/site/monitors/ransomware/overview?country=EU", "country"],
+    ["/api/site/monitors/ransomware/overview?country=uk", "country"],
+    ["/api/site/monitors/ransomware/overview?page=51", "page"],
+    [`/api/site/monitors/ransomware/overview?kw=${encodeURIComponent("反".repeat(41))}`, "kw"],
     ["/api/site/monitors/ransomware/overview?entity=lockbit%20and%20co", "entity"],
   ] as const) {
     const res = await get(url);
@@ -198,4 +228,10 @@ test("接口层：未知域名 404；非法 range / page / 下钻值 400，不�
   assert.equal(body.filters.country, "US");
   assert.deepEqual(body.dimensions.map((d: { type: string }) => d.type), ["incident", "exploitation", "actor", "leak", "advisory"]);
   assert.equal(ok.headers["cache-control"], "public, max-age=60, s-maxage=60");
+
+  // 边界之内照常：40 字的关键词、第 50 页都不是坏请求。
+  const longKw = await get(`/api/site/monitors/ransomware/overview?kw=${encodeURIComponent("反".repeat(40))}`);
+  assert.equal(longKw.statusCode, 200, longKw.body);
+  const lastPage = await get("/api/site/monitors/ransomware/overview?page=50");
+  assert.equal(lastPage.statusCode, 200);
 });

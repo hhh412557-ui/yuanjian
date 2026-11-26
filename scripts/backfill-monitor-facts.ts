@@ -20,7 +20,9 @@
 import { parseArgs } from "node:util";
 import { closeDb, sql } from "@yuanjian/backend/db";
 import { loadAnalyzeInput } from "@yuanjian/backend/editorial/analyze";
-import { extractMonitorFacts, extractionSummary, monitorFor } from "@yuanjian/backend/editorial/monitor-extract";
+import {
+  extractMonitorFacts, extractionSummary, monitorFor, scanMonitorCandidates, type MonitorCandidate, type MonitorCursor,
+} from "@yuanjian/backend/editorial/monitor-extract";
 import { deskSourceIds } from "@yuanjian/backend/editorial/scoring-route";
 import { MONITORS, isMonitorKey, type MonitorKey } from "@yuanjian/industry/monitors";
 import { positiveInt } from "./eval-tools.ts";
@@ -61,40 +63,14 @@ if (!sourceIds.length) {
   process.exit(1);
 }
 
-interface Candidate {
-  article_id: string;
-  title: string;
-  excerpt: string | null;
-  source_id: string;
-  tags: string[] | null;
-  timeline_at: Date;
-  has_facts: boolean;
-}
-
-/** One page of the scan: newest first, ties broken by id so the cursor cannot repeat a row. */
-function scanPage(cursor: { at: Date; id: string } | null, batchSize: number): Promise<Candidate[]> {
-  return sql<Candidate[]>`
-    SELECT a.id AS article_id, a.title, a.excerpt, a.source_id, s.tags, a.timeline_at,
-           (mf.article_id IS NOT NULL) AS has_facts
-    FROM articles a
-    JOIN sources s ON s.id = a.source_id
-    JOIN publications p ON p.article_id = a.id AND p.visibility = 'public'
-    LEFT JOIN monitor_facts mf ON mf.article_id = a.id
-    WHERE a.source_id IN ${sql(sourceIds)}
-      ${reextract ? sql`` : sql`AND mf.article_id IS NULL`}
-      ${cursor
-        ? sql`AND (a.timeline_at < ${cursor.at} OR (a.timeline_at = ${cursor.at} AND a.id < ${cursor.id}))`
-        : sql``}
-    ORDER BY a.timeline_at DESC, a.id DESC
-    LIMIT ${batchSize}`;
-}
-
 const batchSize = Math.min(Math.max(limit * 4, 50), 500);
-const candidates: Candidate[] = [];
+const candidates: MonitorCandidate[] = [];
 let scanned = 0;
-let cursor: { at: Date; id: string } | null = null;
+// 游标是数据库给的那个原始精度字符串（微秒），不是 JS 的 Date：同一毫秒里的两篇在 Date 上相等，
+// 翻页时会漏掉排在后面的那一篇。
+let cursor: MonitorCursor | null = null;
 while (candidates.length < limit) {
-  const batch = await scanPage(cursor, batchSize);
+  const batch = await scanMonitorCandidates({ sourceIds, cursor, batchSize, reextract });
   if (!batch.length) break;
   scanned += batch.length;
   for (const row of batch) {
@@ -104,7 +80,7 @@ while (candidates.length < limit) {
     if (candidates.length >= limit) break;
   }
   const last = batch[batch.length - 1]!;
-  cursor = { at: last.timeline_at, id: last.article_id };
+  cursor = { at: last.cursor_at, id: last.article_id };
   if (batch.length < batchSize) break;
 }
 

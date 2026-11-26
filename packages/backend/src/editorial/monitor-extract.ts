@@ -16,6 +16,7 @@ import { z } from "zod";
 import {
   dimensionLabel, isMonitorEntityType, MONITORS, type Monitor, type MonitorEntityType, type MonitorKey,
 } from "@yuanjian/industry/monitors";
+import { isIsoCountryCode } from "@yuanjian/contracts/site";
 import { sql, type Db } from "../db.ts";
 import { collapseWhitespace, truncate } from "../lib/text.ts";
 import { chatJson } from "../providers/llm.ts";
@@ -85,7 +86,6 @@ export interface MonitorFactDraft {
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const ISO_COUNTRY = /^[A-Z]{2}$/;
 /** 主体 slug：允许中日韩等文种（原文里的机构名常常没有通行英文写法），不接受空白与标点。 */
 const ENTITY_SLUG = /^[\p{L}\p{N}][\p{L}\p{N}-]{0,63}$/u;
 const MAX_COUNTRIES = 5;
@@ -113,6 +113,16 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+/** 只在 ASCII 范围内的名字（LockBit、CVE-2025-1234）：这类名字可以逐字回原文核对。 */
+function isAscii(text: string): boolean {
+  return /^[\x20-\x7E]+$/.test(text);
+}
+
+/** 比对用的形状：忽略大小写、空白与连字符，「CVE-2025-1234」与「cve 2025 1234」算同一个。 */
+function flatten(text: string): string {
+  return text.toLowerCase().replace(/[\s\-_/]+/g, "");
+}
+
 function slugify(name: string): string | null {
   const derived = name.normalize("NFKC").trim().toLowerCase().replace(/[\s_/、，,]+/g, "-");
   return ENTITY_SLUG.test(derived) ? derived : null;
@@ -129,23 +139,46 @@ export function cleanMonitorFacts(monitor: Monitor, raw: unknown, material: stri
     throw new Error(`${monitor.key}: 维度 ${dimensionType} 不在白名单里（${dimensionLabel(monitor, dimensionType)}）`);
   }
 
-  const countries = [...new Set(strings(data.countryCodes).map((code) => code.trim().toUpperCase()).filter((code) => ISO_COUNTRY.test(code)))]
-    .slice(0, MAX_COUNTRIES);
+  const original = collapseWhitespace(material);
+  const flatOriginal = flatten(original);
+
+  // 依据先判，其余字段再拿它的结论做减法：一条材料里最容易被编出来的是数字，而数字正是看板上
+  // 读者最当真的一项。
+  const provided = [...new Set(strings(data.evidenceQuotes).map(collapseWhitespace).filter(Boolean))];
+  const evidenceQuotes = provided
+    .filter((quote) => quote.length <= MAX_QUOTE_CHARS && original.includes(quote))
+    .slice(0, MAX_QUOTES);
+  // 给了依据却一条都对不上原文：这不是「没找到出处」，是模型自己在编依据。此时它给的金额、国家、
+  // 主体与日期同样没有出处，一并清空——只清 metrics 会留下一条「有国家、有主体、无依据」的记录，
+  // 比空记录更容易被当成事实。
+  const invented = provided.length > 0 && evidenceQuotes.length === 0;
+
+  const countries = invented ? [] : [...new Set(
+    strings(data.countryCodes).map((code) => code.trim().toUpperCase()).filter(isIsoCountryCode),
+  )].slice(0, MAX_COUNTRIES);
 
   const keywords = [...new Set(strings(data.keywords).map(collapseWhitespace).filter((word) => word.length >= 2 && word.length <= 40))]
     .slice(0, MAX_KEYWORDS);
 
+  // 量化值三道关：原文写了数字、有一条落到原文上的依据、那段依据里真的出现了数字。
+  // 「赎金尚未披露」「未公布税率」这类材料，模型最容易按同类事件的常见水平补一个数；没有依据里的
+  // 数字撑着，这个数就不该进库。
+  const evidenceText = evidenceQuotes.length ? evidenceQuotes.join("\n") : original;
+  const keepsMetrics = evidenceQuotes.length > 0 && /\d/.test(evidenceText);
+
   const rawMetrics = (data.metrics && typeof data.metrics === "object" && !Array.isArray(data.metrics) ? data.metrics : {}) as Record<string, unknown>;
   const metrics: Record<string, number> = {};
-  for (const metric of monitor.metrics) {
-    const value = numeric(rawMetrics[metric.key]);
-    // 区间外、非数字、缺失：一律不写。宁可曲线上少一个点，也不要一个推算或抄错的数字。
-    if (value !== null && value >= metric.min && value <= metric.max) metrics[metric.key] = value;
+  if (keepsMetrics) {
+    for (const metric of monitor.metrics) {
+      const value = numeric(rawMetrics[metric.key]);
+      // 区间外、非数字、缺失：一律不写。宁可曲线上少一个点，也不要一个推算或抄错的数字。
+      if (value !== null && value >= metric.min && value <= metric.max) metrics[metric.key] = value;
+    }
   }
 
   const seen = new Set<string>();
   const entities: MonitorFactDraft["entities"] = [];
-  for (const item of Array.isArray(data.entities) ? data.entities : []) {
+  for (const item of invented ? [] : Array.isArray(data.entities) ? data.entities : []) {
     if (!item || typeof item !== "object") continue;
     const entity = item as Record<string, unknown>;
     const name = collapseWhitespace(typeof entity.name === "string" ? entity.name : "").slice(0, 80);
@@ -154,22 +187,23 @@ export function cleanMonitorFacts(monitor: Monitor, raw: unknown, material: stri
     const given = typeof entity.slug === "string" ? collapseWhitespace(entity.slug).toLowerCase() : "";
     const slug = ENTITY_SLUG.test(given) ? given : slugify(name);
     if (!slug || seen.has(slug)) continue;
+    // 纯 ASCII 的实体名还要在原文里出现过：跨语种材料里模型最容易「顺手」补一个它认识的组织名
+    // （LockBit、某个 CVE），而读者会照着这个名字去查。非 ASCII 的实体不走这一步——英文原文抽出的
+    // 中文机构名逐字对不上原文，那是翻译而不是编造，由上面的依据门禁兜底。
+    if (isAscii(name) && !flatOriginal.includes(flatten(name)) && !flatOriginal.includes(flatten(slug))) continue;
     seen.add(slug);
     entities.push({ name, type, slug });
     if (entities.length >= MAX_ENTITIES) break;
   }
 
-  const original = collapseWhitespace(material);
-  const evidenceQuotes = [...new Set(strings(data.evidenceQuotes).map(collapseWhitespace).filter(Boolean))];
-
   return {
     dimensionType,
-    occurredOn: cleanDate(data.occurredOn),
+    occurredOn: invented ? null : cleanDate(data.occurredOn),
     countryCodes: countries,
     keywords,
     metrics,
     entities,
-    evidenceQuotes: evidenceQuotes.filter((quote) => quote.length <= MAX_QUOTE_CHARS && original.includes(quote)).slice(0, MAX_QUOTES),
+    evidenceQuotes,
   };
 }
 
@@ -264,6 +298,56 @@ export async function enqueueMonitorExtraction(articleId: string, db: Db = sql):
   const monitor = monitorFor({ title: row.title, excerpt: row.excerpt, source: { id: row.source_id, tags: row.tags ?? [] } });
   if (!monitor) return null;
   return enqueue(QUEUES.monitorExtract, { articleId }, { singletonKey: `monitor:${articleId}` });
+}
+
+/**
+ * 回填脚本的一页候选：按 (timeline_at, id) 倒序取，`cursor_at` 是数据库原始精度的游标。
+ *
+ * 为什么不用 `timeline_at` 那个 Date 当游标：JS 的 Date 只有毫秒，同一毫秒里排着两篇（导入时
+ * 常常如此）就会把微秒进位截掉，下一页的 `(timeline_at, id) < (游标, id)` 便把 .123456 那篇
+ * 一起跳过——回填永远缺一条，而日志上什么也看不出来。整页取 `to_char(... 'US')` 的字符串回来，
+ * 下一页直接拿它比。
+ */
+export interface MonitorCandidate {
+  article_id: string;
+  title: string;
+  excerpt: string | null;
+  source_id: string;
+  tags: string[] | null;
+  timeline_at: Date;
+  cursor_at: string;
+  has_facts: boolean;
+}
+
+/** 下一页从哪一行继续：`at` 是 `YYYY-MM-DDTHH:MI:SS.USZ` 的原始精度时间。 */
+export interface MonitorCursor {
+  at: string;
+  id: string;
+}
+
+/** 一页候选。已抽过的不再取（`reextract` 时照取）：一次回填只花该花的钱。 */
+export function scanMonitorCandidates(opts: {
+  sourceIds: string[];
+  cursor: MonitorCursor | null;
+  batchSize: number;
+  reextract: boolean;
+}): Promise<MonitorCandidate[]> {
+  const { sourceIds, cursor, batchSize, reextract } = opts;
+  // `(${cursor.at} || '')::timestamptz`：字符串参数一旦直接跟着 ::timestamptz，驱动会把它当 Date
+  // 发出去（只到毫秒），游标就又退回截断精度了；先拼成文本再转换，微秒才留得住。
+  return sql<MonitorCandidate[]>`
+    SELECT a.id AS article_id, a.title, a.excerpt, a.source_id, s.tags, a.timeline_at,
+           to_char(a.timeline_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at,
+           (mf.article_id IS NOT NULL) AS has_facts
+    FROM articles a
+    JOIN sources s ON s.id = a.source_id
+    JOIN publications p ON p.article_id = a.id AND p.visibility = 'public'
+    LEFT JOIN monitor_facts mf ON mf.article_id = a.id
+    WHERE a.source_id IN ${sql(sourceIds)}
+      ${reextract ? sql`` : sql`AND mf.article_id IS NULL`}
+      ${cursor ? sql`AND (a.timeline_at, a.id) < ((${cursor.at} || '')::timestamptz, ${cursor.id})` : sql``}
+    ORDER BY a.timeline_at DESC, a.id DESC
+    LIMIT ${batchSize}`;
 }
 
 /** 一条监控事实的摘要行，回填脚本与后台看进度用。 */

@@ -3,7 +3,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isCategoryKey, isChannelKey, type CategoryKey, type ChannelKey } from "@yuanjian/contracts/taxonomy";
 import type { ReportIndexResponse, ReportLatestPage, ReportNavigationResponse, SearchSuggestions, SiteContact } from "@yuanjian/contracts/site";
-import { MONITOR_RANGE_LABELS, type MonitorRange } from "@yuanjian/contracts/site";
+import { isIsoCountryCode, MONITOR_RANGE_LABELS, type MonitorRange } from "@yuanjian/contracts/site";
 import { dimensionOf, isMonitorKey, MONITORS } from "@yuanjian/industry/monitors";
 import { InvalidCursorError } from "@yuanjian/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail } from "@yuanjian/backend/publication/detail";
@@ -17,7 +17,7 @@ import { loadContact, loadMakerAvatar } from "@yuanjian/backend/site/contact";
 import { loadSiteStats } from "@yuanjian/backend/site/stats";
 import { itemAvailability } from "@yuanjian/backend/publication/availability";
 import { listTopicSummaries, loadTopicPage, topicBrowseLinks } from "@yuanjian/backend/publication/topics";
-import { loadMonitorOverview } from "@yuanjian/backend/publication/monitors";
+import { loadMonitorOverview, MONITOR_MAX_PAGE } from "@yuanjian/backend/publication/monitors";
 import { registerFeedback } from "./feedback.ts";
 import { registerItemFeedback } from "./item-feedback.ts";
 import { loadHot, loadStoryDetail, resolveStory } from "@yuanjian/backend/publication/stories";
@@ -169,17 +169,19 @@ export function registerSite(app: FastifyInstance) {
     const requested = q.range ?? "30d";
     if (!Object.hasOwn(MONITOR_RANGE_LABELS, requested)) throw new BadRequest("invalid range");
     const page = q.page === undefined ? 1 : Number(q.page);
-    if (!Number.isInteger(page) || page < 1) throw new BadRequest("invalid page");
+    // 越界不钳位：把 page=999 悄悄当成第 50 页，读者会以为自己看到了最后一页。
+    if (!Number.isInteger(page) || page < 1 || page > MONITOR_MAX_PAGE) throw new BadRequest("invalid page");
     // 维度认键也认中文名（PRD 的示例 URL 用中文）；认不出来的是坏请求，不是「没有这个筛选」。
     const dim = q.dim?.trim() ? dimensionOf(monitor, q.dim) : null;
     if (q.dim?.trim() && !dim) throw new BadRequest("invalid dim");
     const country = q.country?.trim().toUpperCase() || null;
-    if (country && !/^[A-Z]{2}$/.test(country)) throw new BadRequest("invalid country");
+    if (country && !isIsoCountryCode(country)) throw new BadRequest("invalid country");
+    // 关键词不截断：截一半的搜索词会安静地换成另一个词，读者以为筛的是自己写的那一个。
+    const kw = q.kw?.trim() || null;
+    if (kw && [...kw].length > 40) throw new BadRequest("invalid kw");
     const entity = q.entity?.trim() || null;
     if (entity && !/^[\p{L}\p{N}][\p{L}\p{N}-]{0,63}$/u.test(entity)) throw new BadRequest("invalid entity");
-    const data = await loadMonitorOverview({
-      key, range: requested as MonitorRange, dim, country, kw: q.kw?.trim().slice(0, 40) || null, entity, page,
-    });
+    const data = await loadMonitorOverview({ key, range: requested as MonitorRange, dim, country, kw, entity, page });
     if (!data) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "monitor not found", cacheControl: "public, max-age=60" });
     return sendJsonWithEtag(req, reply, data, { etagPrefix: "monitor", cacheControl: "public, max-age=60, s-maxage=60" });
   }));

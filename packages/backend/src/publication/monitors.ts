@@ -21,7 +21,8 @@ import { ITEM_COLUMNS, ITEM_FROM, toFeedItemSummary, type ItemRow } from "./item
 import { findTopic, topicEntry } from "./topics.ts";
 
 export const MONITOR_PAGE_SIZE = 20;
-const MAX_PAGE = 50;
+/** 页码上限：与接口的 400 边界共用一个数，改一处即可。 */
+export const MONITOR_MAX_PAGE = 50;
 const TOP_KEYWORDS = 40;
 const TOP_COUNTRIES = 60;
 const TOP_ENTITIES = 15;
@@ -89,7 +90,7 @@ export async function loadMonitorOverview(query: MonitorQuery): Promise<MonitorO
   const now = query.now ?? new Date();
   const range = query.range;
   const since = monitorSince(range, now);
-  const page = Math.min(Math.max(Math.trunc(query.page ?? 1), 1), MAX_PAGE);
+  const page = Math.min(Math.max(Math.trunc(query.page ?? 1), 1), MONITOR_MAX_PAGE);
 
   const drill: Drill = { dim: query.dim ?? null, country: query.country ?? null, kw: query.kw ?? null, entity: query.entity ?? null };
   // 维度卡片与本域总数只看时间窗与其余下钻条件；其余面板再看维度。

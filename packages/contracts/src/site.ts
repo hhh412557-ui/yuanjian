@@ -554,6 +554,39 @@ export interface TopicPage {
 // 行业监控看板（PRD §4）：勒索与关税两个域的结构化切分、趋势、地图、词云与下钻列表。
 
 /**
+ * ISO 3166-1 alpha-2 的 249 个正式国家码，抽取与接口共用这一份。
+ *
+ * 为什么不用 `/^[A-Z]{2}$/`：两位大写字母里混着一批「不是国家」的码——`EU`（机构）、`ZZ`（未知）、
+ * `UK`（英国的非正式写法，正式是 `GB`）、`XK`（用户自定义）。它们能过形状检查，却在地图上找不到
+ * 对应的国家，Phase 3B 的世界地图就少一块颜色、多一个点不亮的国家。写进库的必须是能画出来的码。
+ */
+export const ISO_COUNTRY_CODES: readonly string[] = [
+  "AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", "AT", "AU", "AW", "AX", "AZ",
+  "BA", "BB", "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BL", "BM", "BN", "BO", "BQ", "BR", "BS",
+  "BT", "BV", "BW", "BY", "BZ", "CA", "CC", "CD", "CF", "CG", "CH", "CI", "CK", "CL", "CM", "CN",
+  "CO", "CR", "CU", "CV", "CW", "CX", "CY", "CZ", "DE", "DJ", "DK", "DM", "DO", "DZ", "EC", "EE",
+  "EG", "EH", "ER", "ES", "ET", "FI", "FJ", "FK", "FM", "FO", "FR", "GA", "GB", "GD", "GE", "GF",
+  "GG", "GH", "GI", "GL", "GM", "GN", "GP", "GQ", "GR", "GS", "GT", "GU", "GW", "GY", "HK", "HM",
+  "HN", "HR", "HT", "HU", "ID", "IE", "IL", "IM", "IN", "IO", "IQ", "IR", "IS", "IT", "JE", "JM",
+  "JO", "JP", "KE", "KG", "KH", "KI", "KM", "KN", "KP", "KR", "KW", "KY", "KZ", "LA", "LB", "LC",
+  "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY", "MA", "MC", "MD", "ME", "MF", "MG", "MH", "MK",
+  "ML", "MM", "MN", "MO", "MP", "MQ", "MR", "MS", "MT", "MU", "MV", "MW", "MX", "MY", "MZ", "NA",
+  "NC", "NE", "NF", "NG", "NI", "NL", "NO", "NP", "NR", "NU", "NZ", "OM", "PA", "PE", "PF", "PG",
+  "PH", "PK", "PL", "PM", "PN", "PR", "PS", "PT", "PW", "PY", "QA", "RE", "RO", "RS", "RU", "RW",
+  "SA", "SB", "SC", "SD", "SE", "SG", "SH", "SI", "SJ", "SK", "SL", "SM", "SN", "SO", "SR", "SS",
+  "ST", "SV", "SX", "SY", "SZ", "TC", "TD", "TF", "TG", "TH", "TJ", "TK", "TL", "TM", "TN", "TO",
+  "TR", "TT", "TV", "TW", "TZ", "UA", "UG", "UM", "US", "UY", "UZ", "VA", "VC", "VE", "VG", "VI",
+  "VN", "VU", "WF", "WS", "YE", "YT", "ZA", "ZM", "ZW",
+];
+
+const ISO_COUNTRY_SET = new Set(ISO_COUNTRY_CODES);
+
+/** 两位国家码是否在正式清单里（大小写不敏感；`EU`、`ZZ`、`UK` 都不算）。 */
+export function isIsoCountryCode(value: string): boolean {
+  return ISO_COUNTRY_SET.has(value.trim().toUpperCase());
+}
+
+/**
  * 监控域的键。定义在 `industry/monitors.ts`（那里还有每个域的维度闭集、指标与面板），
  * 这里只是把它转给前端：界面不该自己再抄一份域名。
  */

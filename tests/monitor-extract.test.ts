@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { closeDb, sql } from "@yuanjian/backend/db";
 import { upsertMaterial } from "@yuanjian/backend/content/materials";
 import {
-  cleanMonitorFacts, extractMonitorFacts, monitorFor, MONITOR_PROMPTS,
+  cleanMonitorFacts, extractMonitorFacts, monitorFor, MONITOR_PROMPTS, scanMonitorCandidates,
 } from "@yuanjian/backend/editorial/monitor-extract";
 import { MONITORS } from "@yuanjian/industry/monitors";
 
@@ -26,11 +26,11 @@ const CUSTOMS_BODY = "The Singapore Customs announced that from 1 December 2026 
   + "specified tobacco products imported from Malaysia. Traders must declare the new tariff line. ".repeat(4);
 
 const STUB_ANSWERS: Record<string, unknown> = {
-  // 故意混进坏值：小写与三字母国家码、空关键词、区间外的金额、类型不存在的主体、原文里没有的「依据」。
+  // 故意混进坏值：小写与三字母国家码、机构码、空关键词、区间外的金额、类型不存在的主体、原文里没有的「依据」。
   [MONITOR_PROMPTS.ransomware]: {
     dimensionType: "incident",
     occurredOn: "2026-11-20",
-    countryCodes: ["us", "GB", "usa", "gb", " "],
+    countryCodes: ["us", "GB", "usa", "gb", "zz", "EU", " "],
     keywords: ["LockBit", "制造业", "", "勒索"],
     metrics: { ransomAmountUsd: 1_500_000, unexpectedMetric: 7 },
     entities: [
@@ -52,10 +52,61 @@ const STUB_ANSWERS: Record<string, unknown> = {
   },
 };
 
+/**
+ * 原文说「还没披露」，模型却把金额、国家和主体都补齐了：这不是抽取，是编。依据还是它自己
+ * 造的句子，一条都对不上原文。
+ */
+const FABRICATED: unknown = {
+  dimensionType: "incident",
+  occurredOn: "2026-11-25",
+  countryCodes: ["US", "ZZ", "EU"],
+  keywords: ["勒索"],
+  metrics: { ransomAmountUsd: 4_200_000 },
+  entities: [
+    { name: "LockBit", type: "threat_actor", slug: "lockbit" },
+    { name: "InventedCompany", type: "company", slug: "invented-company" },
+  ],
+  evidenceQuotes: ["该机构已向 LockBit 支付 420 万美元赎金，受害国为美国。"],
+};
+
+/** 依据是真的，主体却是从别处「顺手」补进来的：LockBit 在这篇原文里一次都没出现。 */
+const INVENTED_ENTITY: unknown = {
+  dimensionType: "incident",
+  occurredOn: null,
+  countryCodes: ["US"],
+  keywords: ["勒索"],
+  metrics: {},
+  entities: [
+    { name: "LockBit", type: "threat_actor", slug: "lockbit" },
+    { name: "某医院", type: "company", slug: "hospital" },
+  ],
+  evidenceQuotes: ["某医院确认遭勒索软件加密，患者数据被窃。"],
+};
+
+/** 依据落地，但依据里一个数字都没有：这时给出的金额没有出处，不能进库。 */
+const NO_DIGIT: unknown = {
+  dimensionType: "incident",
+  occurredOn: null,
+  countryCodes: [],
+  keywords: ["勒索"],
+  metrics: { ransomAmountUsd: 800_000 },
+  entities: [],
+  evidenceQuotes: ["该企业称赎金金额未公开。"],
+};
+
+/** 按文章标题分流：同一个系统提示词要能分别扮演「老实」「编金额」「编主体」三种回答。 */
+function ransomwareAnswer(user: string): unknown {
+  if (user.includes("赎金及受害国尚未披露")) return FABRICATED;
+  if (user.includes("某医院确认遭勒索软件加密")) return INVENTED_ENTITY;
+  if (user.includes("未公布金额")) return NO_DIGIT;
+  return STUB_ANSWERS[MONITOR_PROMPTS.ransomware];
+}
+
 const provider = await stub((_hit, req) => {
   const body = JSON.parse(req.body) as { messages: Array<{ role: string; content: string }> };
   const system = body.messages.find((message) => message.role === "system")?.content ?? "";
-  const answer = STUB_ANSWERS[system];
+  const user = body.messages.find((message) => message.role === "user")?.content ?? "";
+  const answer = system === MONITOR_PROMPTS.ransomware ? ransomwareAnswer(user) : STUB_ANSWERS[system];
   if (!answer) throw new Error(`unexpected system prompt: ${system.slice(0, 60)}`);
   return {
     id: `stub-${Math.random()}`,
@@ -97,33 +148,39 @@ const factsOf = async (articleId: string) =>
 
 test("原文没写的字段留空：国家码、关键词、数值、日期、主体与依据都只做减法", () => {
   const monitor = MONITORS.ransomware;
-  const material = "某机构遭勒索软件攻击，赎金未披露。";
+  const material = "某机构遭 LockBit 勒索软件攻击，赎金未披露，报告编号 2026-11-20。";
   const facts = cleanMonitorFacts(monitor, {
     dimensionType: "incident",
     // 不存在的日历日与格式不对的日期都按没写处理。
     occurredOn: "2026-02-30",
-    countryCodes: ["us", "U", "USA", "de"],
+    countryCodes: ["us", "U", "USA", "de", "zz", "EU"],
     keywords: ["LockBit", "LockBit", "x", "  "],
     metrics: { ransomAmountUsd: -1 },
-    entities: [{ name: "LockBit", type: "threat_actor", slug: "lockbit" }],
-    evidenceQuotes: ["赎金未披露"],
+    entities: [
+      { name: "LockBit", type: "threat_actor", slug: "lockbit" },
+      { name: "InventedCompany", type: "company", slug: "invented-company" },
+    ],
+    evidenceQuotes: ["赎金未披露，报告编号 2026-11-20。", "赎金未披露", "这句话原文里没有。"],
   }, material);
 
-  assert.deepEqual(facts.countryCodes, ["US", "DE"], "只留两位大写，去重");
+  assert.deepEqual(facts.countryCodes, ["US", "DE"], "只留 ISO 清单里的两位大写：ZZ 与 EU 不是国家码");
   assert.deepEqual(facts.keywords, ["LockBit"], "重复与太短的词不进来");
   assert.deepEqual(facts.metrics, {}, "负数金额不成立，按没写处理");
   assert.equal(facts.occurredOn, null, "2 月 30 日不是真实日期");
+  // 原文里一次都没出现的英文机构名被剔除；原文里出现的照收。
   assert.deepEqual(facts.entities, [{ name: "LockBit", type: "threat_actor", slug: "lockbit" }]);
-  assert.deepEqual(facts.evidenceQuotes, ["赎金未披露"], "依据必须是原文里的句子");
+  assert.deepEqual(facts.evidenceQuotes, ["赎金未披露，报告编号 2026-11-20。", "赎金未披露"], "依据必须是原文里的句子");
 
   // 区间外的税率与不是数字的值同样按没写处理；转得成数字的字符串照收。
   const customs = cleanMonitorFacts(MONITORS.customs, {
-    dimensionType: "tariff", countryCodes: ["CN"], keywords: ["关税"], metrics: { tariffRatePct: "25" }, entities: [], evidenceQuotes: [],
-  }, "关税 25%");
+    dimensionType: "tariff", countryCodes: ["CN"], keywords: ["关税"], metrics: { tariffRatePct: "25" }, entities: [],
+    evidenceQuotes: ["关税 25%"],
+  }, "关税 25% 的税率自下月起生效");
   assert.deepEqual(customs.metrics, { tariffRatePct: 25 });
   const absurd = cleanMonitorFacts(MONITORS.customs, {
-    dimensionType: "tariff", metrics: { tariffRatePct: 5000 }, countryCodes: [], keywords: [], entities: [], evidenceQuotes: [],
-  }, "关税");
+    dimensionType: "tariff", metrics: { tariffRatePct: 5000 }, countryCodes: [], keywords: [], entities: [],
+    evidenceQuotes: ["关税 5000%"],
+  }, "关税 5000% 的传闻");
   assert.deepEqual(absurd.metrics, {}, "超过上限的税率不写进库");
 
   // 白名单之外的维度整条作废：它会永远挂不上卡片，只会在明细里孤零零地出现。
@@ -201,4 +258,83 @@ test("指定域名时只认路由命中的那一个：写错的域名不会把�
   assert.equal(await extractMonitorFacts(id, { monitor: "customs" }), null);
   assert.equal(await factsOf(id), null);
   assert.ok(await extractMonitorFacts(id, { monitor: "ransomware" }));
+});
+
+// 依据全失效是最强的一次「模型在编」信号：它连出处都造了，那么它给的金额、国家、主体与日期
+// 同样没有出处。只清 metrics 会留下一条「有国家、有主体、无依据」的记录——比空记录更容易被当真。
+test("原文说「尚未披露」而模型补了金额与主体：金额、国家、主体、日期与依据一起清空", async () => {
+  const id = await article(
+    RANSOM_SOURCE, "编造", "某机构遭勒索，赎金及受害国尚未披露",
+    "某机构遭遇勒索攻击，赎金及受害国尚未披露，事件仍在调查中。公司未说明是否受影响。",
+  );
+  const result = await extractMonitorFacts(id);
+  assert.ok(result);
+  // 模型确实给了金额、三个国家（含 ZZ 与 EU）、两个主体和一条「依据」，全部没有出处。
+  assert.deepEqual(result!.facts, {
+    dimensionType: "incident",
+    occurredOn: null,
+    countryCodes: [],
+    keywords: ["勒索"],
+    metrics: {},
+    entities: [],
+    evidenceQuotes: [],
+  });
+
+  // 落库的就是清洗后的那一份：没有被 quietly 补回来的字段。
+  const row = (await factsOf(id))!;
+  assert.deepEqual([row.metrics, row.country_codes, row.entities, row.evidence_quotes, row.occurred_on], [{}, [], [], [], null]);
+  assert.equal(row.dimension_type, "incident", "维度本身仍然可用：它说的是这条材料在讲什么，不是数字");
+});
+
+test("原文没出现的英文实体剔除；依据里没有数字时不写量化值", async () => {
+  // 依据是真的，LockBit 却是从别处「顺手」补进来的：它在这篇原文里一次都没出现。
+  const hospital = await article(
+    RANSOM_SOURCE, "主体", "某医院确认遭勒索软件加密",
+    "某医院确认遭勒索软件加密，患者数据被窃。院方已通知监管机构。",
+  );
+  const hospitalFacts = (await extractMonitorFacts(hospital))!.facts;
+  assert.deepEqual(hospitalFacts.entities, [{ name: "某医院", type: "company", slug: "hospital" }], "没出现的 LockBit 不留下");
+  assert.deepEqual(hospitalFacts.evidenceQuotes, ["某医院确认遭勒索软件加密，患者数据被窃。"]);
+
+  // 依据落地，但依据里一个数字都没有：这时给出的金额没有出处。
+  const logistics = await article(
+    RANSOM_SOURCE, "无量", "某物流企业遭勒索，未公布金额",
+    "某物流企业遭勒索，该企业称赎金金额未公开。",
+  );
+  const logisticsFacts = (await extractMonitorFacts(logistics))!.facts;
+  assert.deepEqual(logisticsFacts.metrics, {}, "「未公开」的文章里不该出现一个具体金额");
+  assert.deepEqual(logisticsFacts.evidenceQuotes, ["该企业称赎金金额未公开。"], "依据本身仍然留下");
+});
+
+// 回填的游标必须是数据库的原始精度：JS 的 Date 只有毫秒，同一毫秒里的两篇在 Date 上相等，
+// 下一页的 (timeline_at, id) < (游标, id) 会把排在后面的那一篇一起跳过——回填永远缺一条。
+test("回填游标保留微秒：同一毫秒里更早的那篇不会被跳过", async () => {
+  const cursorSource = `${T}-cursor`;
+  await sql`INSERT INTO sources (id, name, kind, tier, tags) VALUES (${cursorSource}, '回填游标源', 'rss', 'T2', ${["勒索情报"]})`;
+  const rows = [
+    { suffix: "a", at: "2026-05-01T00:00:00.123456Z" },
+    { suffix: "b", at: "2026-05-01T00:00:00.123999Z" },
+  ];
+  for (const row of rows) {
+    const id = `${cursorSource}-${row.suffix}`;
+    // `(${row.at} || '')::timestamptz`：直接跟着 cast 的字符串参数会被驱动当成 Date 发出去，
+    // 微秒在插入时就没了，这一条用例也就测不到东西。
+    const at = sql`(${row.at} || '')::timestamptz`;
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
+      VALUES (${id}, ${cursorSource}, ${id}, ${`https://example.org/${id}`}, ${`LockBit 事件 ${row.suffix}`}, ${at}, ${at})`;
+    await sql`INSERT INTO publications (article_id, source_id, title, url, discovered_at, timeline_at, sort_at, visible_after,
+        selected, eligible, visibility, channel, tags)
+      VALUES (${id}, ${cursorSource}, ${`LockBit 事件 ${row.suffix}`}, ${`https://example.org/${id}`}, ${at},
+        ${at}, ${at}, ${at}, false, true, 'public', 'news', ${["勒索情报"]})`;
+  }
+
+  const first = await scanMonitorCandidates({ sourceIds: [cursorSource], cursor: null, batchSize: 1, reextract: true });
+  assert.equal(first.length, 1);
+  assert.equal(first[0]!.article_id, `${cursorSource}-b`, "同一毫秒里更晚的那篇在前");
+  assert.equal(first[0]!.cursor_at, "2026-05-01T00:00:00.123999Z", "游标是数据库精度的原样字符串，不是截到毫秒的 Date");
+
+  const second = await scanMonitorCandidates({
+    sourceIds: [cursorSource], cursor: { at: first[0]!.cursor_at, id: first[0]!.article_id }, batchSize: 1, reextract: true,
+  });
+  assert.deepEqual(second.map((row) => row.article_id), [`${cursorSource}-a`], "同一毫秒里更早的那篇还在下一页");
 });
