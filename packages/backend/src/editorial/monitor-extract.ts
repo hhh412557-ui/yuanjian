@@ -9,6 +9,8 @@
 //   3) 清洗只做减法：国家码不合形状的丢、数值超区间或不是数字的丢、日期不成立的丢；
 //      任何一项都不补默认值。缺失就是 null / []，这是零幻觉约定在代码里的样子。
 //   4) evidenceQuotes 逐句回原文核对：模型转述、翻译或自造的句子一律丢掉，读者点开依据时看到的是原文。
+//      数值与日期还要在自己的依据里算得出来：金额配货币词、税率配百分号、日期配得上年月日——
+//      「报告编号 2026-11-20」这类无关数字不再能替一个虚构的金额背书。
 //
 // 付费调用照旧走 chatJson + providers/receipts.ts（MODEL_CALLS_ENABLED 与预算熔断），落库成功后才
 // completeReceipt；中途失败时回执保持「已收到」，重试复用同一份答案，不重复花钱。
@@ -123,6 +125,78 @@ function flatten(text: string): string {
   return text.toLowerCase().replace(/[\s\-_/]+/g, "");
 }
 
+// ── 数值与日期的出处核验 ─────────────────────────────────────────────────────────────────
+// /^\d/ 挡不住「报告编号 2026-11-20」：那串数字与金额无关，却足以让一个编出来的赎金过关。
+// 所以每个数值都要在自己的依据里找到「同类」的数字：金额要挨着货币词，税率要挨着百分号，
+// 日期要能在原文里对上年月日。宁可曲线上少一个点，也不要一个似是而非的数。
+
+/** 金额语义：出现其中之一，才说明这段依据在讲钱。 */
+const MONEY_CUE = /(\$|USD|美元|美金|million|billion|thousand|万|亿)/i;
+/** 税率语义：百分号、percent 或「税率」本身。 */
+const RATE_CUE = /(%|percent|百分点|税率)/i;
+
+/** 数字后面的量级单位；中文习惯把单位写在数字后面（420万），英文也是（4.2 million）。 */
+const SCALES: Readonly<Record<string, number>> = {
+  thousand: 1e3, million: 1e6, billion: 1e9, 万: 1e4, 亿: 1e8,
+};
+
+const NUMBER = /\d[\d,]*(?:\.\d+)?/g;
+const AMOUNT = /(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|billion|万|亿)?/gi;
+
+function toNumber(text: string): number {
+  return Number(text.replace(/,/g, ""));
+}
+
+/** 依据里的金额候选：数字按紧跟其后的量级词折成基本单位（4.2 million → 4200000）。 */
+function amountsIn(text: string): number[] {
+  const out: number[] = [];
+  for (const match of text.matchAll(AMOUNT)) {
+    const value = toNumber(match[1]!);
+    if (!Number.isFinite(value)) continue;
+    out.push(value * (match[2] ? SCALES[match[2].toLowerCase()] ?? 1 : 1));
+  }
+  return out;
+}
+
+/** 依据里的纯数字（税率、编号都会在这里出现，配合语义词与数值本身一起判）。 */
+function numbersIn(text: string): number[] {
+  return [...text.matchAll(NUMBER)].map((match) => toNumber(match[0])).filter((value) => Number.isFinite(value));
+}
+
+/** 某个候选数与模型给的值是否同一个数：允许 1% 的舍入差（4.2 million 与 4200000 之外还有分币级的写法）。 */
+function sameNumber(candidate: number, value: number): boolean {
+  return Math.abs(candidate - value) <= Math.max(0.5, Math.abs(value) * 0.01);
+}
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/**
+ * 原文里有没有这个年月日：ISO（2026-11-20）、中文（2026 年 11 月 20 日）与英文月名
+ * （20 November 2026 / November 20, 2026）三种写法。只认年份不算——「2026 年」配一个编出来的
+ * 日子照样是编的。
+ */
+export function mentionsDate(text: string, iso: string): boolean {
+  const [year, month, day] = iso.split("-").map(Number);
+  if (!year || !month || !day) return false;
+  const numericDate = new RegExp(`(?<!\\d)${year}\\s*[-/.年]\\s*0?${month}\\s*[-/.月]\\s*0?${day}(?!\\d)`);
+  if (numericDate.test(text)) return true;
+  const name = MONTHS[month - 1]!;
+  const monthName = `(?:${name}|${name.slice(0, 3)})\\.?`;
+  const dayMonth = new RegExp(`(?<![\\dA-Za-z])${day}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${monthName},?\\s+${year}`, "i");
+  const monthDay = new RegExp(`(?<![\\dA-Za-z])${monthName}\\s+${day}(?:st|nd|rd|th)?,?\\s+${year}`, "i");
+  return dayMonth.test(text) || monthDay.test(text);
+}
+
+/**
+ * 这个数值在自己的依据里站不站得住。金额要有货币语义并算得上同一个数，税率要有百分号语义，
+ * 其余指标（将来新增的）先按「依据里有数字」兜底——新指标加进来时在这里补它的语义。
+ */
+export function evidenceSupportsValue(key: string, value: number, evidence: string): boolean {
+  if (key === "ransomAmountUsd") return MONEY_CUE.test(evidence) && amountsIn(evidence).some((amount) => sameNumber(amount, value));
+  if (key === "tariffRatePct") return RATE_CUE.test(evidence) && numbersIn(evidence).some((rate) => sameNumber(rate, value));
+  return /\d/.test(evidence);
+}
+
 function slugify(name: string): string | null {
   const derived = name.normalize("NFKC").trim().toLowerCase().replace(/[\s_/、，,]+/g, "-");
   return ENTITY_SLUG.test(derived) ? derived : null;
@@ -160,19 +234,19 @@ export function cleanMonitorFacts(monitor: Monitor, raw: unknown, material: stri
   const keywords = [...new Set(strings(data.keywords).map(collapseWhitespace).filter((word) => word.length >= 2 && word.length <= 40))]
     .slice(0, MAX_KEYWORDS);
 
-  // 量化值三道关：原文写了数字、有一条落到原文上的依据、那段依据里真的出现了数字。
-  // 「赎金尚未披露」「未公布税率」这类材料，模型最容易按同类事件的常见水平补一个数；没有依据里的
-  // 数字撑着，这个数就不该进库。
-  const evidenceText = evidenceQuotes.length ? evidenceQuotes.join("\n") : original;
-  const keepsMetrics = evidenceQuotes.length > 0 && /\d/.test(evidenceText);
-
+  // 量化值三道关：有落到原文上的依据、依据里说的是同一类东西（钱 / 百分号）、依据里的数字算下来
+  // 就是它。「赎金尚未披露」「未公布税率」这类材料，模型最容易按同类事件的常见水平补一个数；
+  // 而只要依据里还躺着一个日期编号，/^\d/ 式的检查就形同虚设。
+  const evidenceText = evidenceQuotes.join("\n");
   const rawMetrics = (data.metrics && typeof data.metrics === "object" && !Array.isArray(data.metrics) ? data.metrics : {}) as Record<string, unknown>;
   const metrics: Record<string, number> = {};
-  if (keepsMetrics) {
+  if (!invented && evidenceQuotes.length > 0) {
     for (const metric of monitor.metrics) {
       const value = numeric(rawMetrics[metric.key]);
       // 区间外、非数字、缺失：一律不写。宁可曲线上少一个点，也不要一个推算或抄错的数字。
-      if (value !== null && value >= metric.min && value <= metric.max) metrics[metric.key] = value;
+      if (value === null || value < metric.min || value > metric.max) continue;
+      if (!evidenceSupportsValue(metric.key, value, evidenceText)) continue;
+      metrics[metric.key] = value;
     }
   }
 
@@ -196,9 +270,11 @@ export function cleanMonitorFacts(monitor: Monitor, raw: unknown, material: stri
     if (entities.length >= MAX_ENTITIES) break;
   }
 
+  // 日期同样要能在原文里对上：模型给 2026-11-25，原文只写了 2026-11-20，那个 25 就是编的。
+  const dated = invented ? null : cleanDate(data.occurredOn);
   return {
     dimensionType,
-    occurredOn: invented ? null : cleanDate(data.occurredOn),
+    occurredOn: dated && mentionsDate(original, dated) ? dated : null,
     countryCodes: countries,
     keywords,
     metrics,

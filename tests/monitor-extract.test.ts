@@ -83,6 +83,20 @@ const INVENTED_ENTITY: unknown = {
   evidenceQuotes: ["某医院确认遭勒索软件加密，患者数据被窃。"],
 };
 
+/**
+ * 依据是真的，可惜是「报告编号」：数字对得上原文，和钱却毫无关系。金额核验不能只看有没有
+ * 数字，得看这个数字是不是在说钱。
+ */
+const NUMBER_BACKED: unknown = {
+  dimensionType: "incident",
+  occurredOn: "2026-11-25",
+  countryCodes: [],
+  keywords: ["勒索"],
+  metrics: { ransomAmountUsd: 4_200_000 },
+  entities: [],
+  evidenceQuotes: ["报告编号 2026-11-20"],
+};
+
 /** 依据落地，但依据里一个数字都没有：这时给出的金额没有出处，不能进库。 */
 const NO_DIGIT: unknown = {
   dimensionType: "incident",
@@ -96,6 +110,7 @@ const NO_DIGIT: unknown = {
 
 /** 按文章标题分流：同一个系统提示词要能分别扮演「老实」「编金额」「编主体」三种回答。 */
 function ransomwareAnswer(user: string): unknown {
+  if (user.includes("报告编号")) return NUMBER_BACKED;
   if (user.includes("赎金及受害国尚未披露")) return FABRICATED;
   if (user.includes("某医院确认遭勒索软件加密")) return INVENTED_ENTITY;
   if (user.includes("未公布金额")) return NO_DIGIT;
@@ -337,4 +352,49 @@ test("回填游标保留微秒：同一毫秒里更早的那篇不会被跳过",
     sourceIds: [cursorSource], cursor: { at: first[0]!.cursor_at, id: first[0]!.article_id }, batchSize: 1, reextract: true,
   });
   assert.deepEqual(second.map((row) => row.article_id), [`${cursorSource}-a`], "同一毫秒里更早的那篇还在下一页");
+});
+
+// 复审的边界：一句对得上原文的「报告编号 2026-11-20」，不该给一个虚构的金额和日期背书。
+// 金额要挨着货币词、日期要能对上原文的年月日，光有数字不算出处。
+test("引用对得上原文、但数字与金额无关时，金额与日期都不落地", async () => {
+  const id = await article(
+    RANSOM_SOURCE, "编号", "某机构遭勒索，赎金及受害国尚未披露（报告编号）",
+    "报告编号 2026-11-20。赎金及受害国尚未披露。",
+  );
+  const result = await extractMonitorFacts(id);
+  assert.ok(result, "依据是真句子，所以不会走「编造依据」那道门禁——要靠数值核验挡住");
+  assert.deepEqual(result!.facts.evidenceQuotes, ["报告编号 2026-11-20"], "依据本身是真的，照留");
+  assert.deepEqual(result!.facts.metrics, {}, "依据里没有货币语义，420 万没有出处");
+  assert.equal(result!.facts.occurredOn, null, "原文只有 11 月 20 日，模型给的 11 月 25 日是编的");
+
+  const row = (await factsOf(id))!;
+  assert.deepEqual([row.metrics, row.occurred_on], [{}, null]);
+});
+
+test("金额、税率与日期都能在依据里对上时照常保留", () => {
+  const ransomMaterial = "某医院已向攻击者支付 4.2 million 美元赎金，事件披露于 20 November 2026。";
+  const ransom = cleanMonitorFacts(MONITORS.ransomware, {
+    dimensionType: "incident", occurredOn: "2026-11-20", countryCodes: ["US"], keywords: ["赎金"],
+    metrics: { ransomAmountUsd: 4_200_000 }, entities: [],
+    evidenceQuotes: ["某医院已向攻击者支付 4.2 million 美元赎金，事件披露于 20 November 2026。"],
+  }, ransomMaterial);
+  assert.deepEqual(ransom.metrics, { ransomAmountUsd: 4_200_000 }, "4.2 million 折算成 4200000，与模型给的数一致");
+  assert.equal(ransom.occurredOn, "2026-11-20", "英文月名写法也认");
+
+  const customsMaterial = "The new tariff rate is 25% and takes effect on 2026-12-01.";
+  const customs = cleanMonitorFacts(MONITORS.customs, {
+    dimensionType: "tariff", occurredOn: "2026-12-01", countryCodes: ["SG"], keywords: ["关税"],
+    metrics: { tariffRatePct: 25 }, entities: [],
+    evidenceQuotes: ["The new tariff rate is 25% and takes effect on 2026-12-01."],
+  }, customsMaterial);
+  assert.deepEqual(customs.metrics, { tariffRatePct: 25 }, "百分号与数值都在依据里");
+  assert.equal(customs.occurredOn, "2026-12-01");
+
+  // 反过来：依据里写的是 40%，模型给 25%——不是同一个数，不落地。
+  const mismatched = cleanMonitorFacts(MONITORS.customs, {
+    dimensionType: "tariff", occurredOn: null, countryCodes: [], keywords: ["关税"],
+    metrics: { tariffRatePct: 25 }, entities: [],
+    evidenceQuotes: ["The new tariff rate is 40% and takes effect on 2026-12-01."],
+  }, customsMaterial.replace("25%", "40%"));
+  assert.deepEqual(mismatched.metrics, {}, "依据里的税率与模型给的数对不上");
 });
