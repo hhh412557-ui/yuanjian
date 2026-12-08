@@ -23,6 +23,7 @@ import { createSource, fetchNow, listSources, previewSource, previewStoredSource
 import { sendProblem } from "../http/respond.ts";
 import { adminHandler } from "./admin-auth.ts";
 import { bindCustomerProfile, createActivationCode, createCustomer, createCustomerUser, customerOverview, issueCustomerToken, setAccessStatus, updateGrant } from "@yuanjian/customer-access/backend";
+import { partnerBindings, unbindPartnerBinding } from "@yuanjian/customer-access/partner";
 import { customerMonitoring } from "@yuanjian/customer-access/monitoring";
 import { updateAccessPolicy } from "@yuanjian/customer-access/policy";
 
@@ -167,6 +168,13 @@ export function registerAdmin(app: FastifyInstance) {
   app.post("/api/admin/customer-access/users/:id/token", adminHandler(async (req, reply, admin) => reply.code(201).send(await issueCustomerToken(param(req, "id"), body(req), actorOf(admin)))));
   app.post("/api/admin/customer-access/users/:id/activation", adminHandler(async (req, reply, admin) => reply.code(201).send(await createActivationCode(param(req, "id"), body(req), actorOf(admin)))));
   app.post("/api/admin/customer-access/users/:id/bind", adminHandler(async (req, _reply, admin) => bindCustomerProfile(param(req, "id"), body(req), actorOf(admin))));
+
+  // Partner (元明等) 服务端直发的 key：只读查看归属，异常时人工解绑。key 明文任何时候都不出现在这里。
+  app.get("/api/admin/customer-access/partner-bindings", adminHandler(async () => ({ bindings: await partnerBindings() })));
+  app.delete("/api/admin/customer-access/partner-bindings/:id", adminHandler(async (req, reply, admin) => {
+    const b = body<{ reason: string }>(req);
+    return orNotFound(req, reply, await unbindPartnerBinding(param(req, "id"), String(b.reason ?? "")));
+  }));
 
 
   // Models and evaluation
