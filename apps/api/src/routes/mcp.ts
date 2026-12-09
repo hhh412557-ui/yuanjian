@@ -162,7 +162,8 @@ async function loadWithProfileFallback(query: V1ItemsQuery, resolved: ResolvedSc
 
 async function searchWithProfileFallback(q: string, window: McpWindow, resolved: ResolvedScope, limit: number) {
   const load = (query: V1ItemsQuery) => recent(`items:${v1ItemsCacheKey(query)}`, () => v1Items(query));
-  const first = await searchItems(q, window, resolved.categories, Math.max(limit, 3), load, resolved.industryRelevance);
+  // MCP 的回答是「事件」不是「稿件」：同一事件只出一条代表，列表也不被单源批量常规条目占满（v1.ts eventLevel）。
+  const first = await searchItems(q, window, resolved.categories, Math.max(limit, 3), load, resolved.industryRelevance, true);
   if (!resolved.applied || first.res.items.length >= 3) {
     const items = first.res.items.slice(0, limit);
     const result = items.length === first.res.items.length
@@ -170,7 +171,7 @@ async function searchWithProfileFallback(q: string, window: McpWindow, resolved:
       : { ...first, res: { ...first.res, items, page: { ...first.res.page, count: items.length, hasMore: first.res.page.hasMore || first.res.items.length > limit } } };
     return { found: result, stats: { matched: Math.min(first.res.items.length, limit), relaxed: false, supplemented: 0 } };
   }
-  const all = await searchItems(q, window, null, Math.max(limit, 3), load, resolved.industryRelevance.length ? resolved.industryRelevance : null);
+  const all = await searchItems(q, window, null, Math.max(limit, 3), load, resolved.industryRelevance.length ? resolved.industryRelevance : null, true);
   const merged = mergeProfileItems(first.res.items, all.res.items, limit);
   return {
     found: {
@@ -523,7 +524,7 @@ function registerTools(server: McpServer, say: Say) {
       const resolved = resolveScope(args, profile);
       const limit = resolvedLimit(args.limit, profile);
       const mode = args.mode ?? (resolved.industryRelevance.length ? "all" : "selected");
-      const query: V1ItemsQuery = { mode, window, by: "timeline", categories: resolved.categories, industryRelevance: resolved.industryRelevance, q: null, limit: Math.max(limit, resolved.applied ? 3 : limit), cursor: null };
+      const query: V1ItemsQuery = { mode, window, by: "timeline", categories: resolved.categories, industryRelevance: resolved.industryRelevance, q: null, limit: Math.max(limit, resolved.applied ? 3 : limit), cursor: null, eventLevel: true };
       const loaded = await loadWithProfileFallback(query, resolved, limit);
       const context = answerContext(profile, resolved, loaded.stats);
       const images = await loadMcpImages(loaded.result.items.map((item) => ({ id: item.id, title: item.title, original: item.links.original })), args.render !== "off");
@@ -576,6 +577,7 @@ function registerTools(server: McpServer, say: Say) {
         });
         const profileIds = new Set(profileItems.items.map((item) => item.id));
         const matches = all.items.filter((item) => profileIds.has(item.id));
+        // 热点条目没有发布时间，mergeProfileItems 的时间排序在这里是稳定的空操作：名次保持原样。
         const fallback = mergeProfileItems(matches, all.items, limit);
         ranking = { ...all, items: fallback.items.map((item, index) => ({ ...item, rank: index + 1 })) };
         stats = fallback;

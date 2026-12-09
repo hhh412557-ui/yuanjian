@@ -75,8 +75,9 @@ export function edgeTtl(seconds: number): Record<string, string> {
  * absolute deadline the api gave a proxy or CDN in front for its own data (`upstream`). The browser
  * reuses the result until `expiresAt`, that same deadline but at most BROWSER_MAX_SECONDS from now.
  * Time the page already spent in a cache is used up, and a revisit never renews it. Pair it with `pageHeaders`.
+ * `extra` adds headers the page's own answer depends on (a page that reads the reader's cookie says `Vary: Cookie`).
  */
-export function cachedPage<T extends object>(seconds: number, value: T, upstream?: Headers) {
+export function cachedPage<T extends object>(seconds: number, value: T, upstream?: Headers, extra: Record<string, string> = {}) {
   const now = Date.now();
   const second = Math.floor(now / 1000);
   let deadline = second + seconds;
@@ -87,7 +88,7 @@ export function cachedPage<T extends object>(seconds: number, value: T, upstream
   const browserDeadline = Math.min(deadline, second + BROWSER_MAX_SECONDS);
   return data(
     { ...value, expiresAt: left(browserDeadline) > 0 ? browserDeadline * 1000 : 0 },
-    { headers: left(deadline) > 0 ? { ...edgeTtl(left(deadline)), "X-Accel-Expires": `@${deadline}` } : { "Cache-Control": "no-cache", "X-Accel-Expires": "0" } },
+    { headers: left(deadline) > 0 ? { ...edgeTtl(left(deadline)), "X-Accel-Expires": `@${deadline}`, ...extra } : { "Cache-Control": "no-cache", "X-Accel-Expires": "0", ...extra } },
   );
 }
 

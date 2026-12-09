@@ -122,6 +122,8 @@ export function latestAnswer(res: V1ItemsResult, q: LatestQuery, profile?: Profi
   const scope = q.mode === "selected" ? "精选" : "全部公开动态";
   const title = [`${SITE.name} ${scope}`, category(q.category), WINDOW_ZH[q.window]].filter(Boolean).join(" · ");
   const profileLines = profile ? profileAnswerLine(profile) : [];
+  // 同源同日批量常规漏洞被折叠了多少条：调用方要知道这一页不是「全部」，也不能靠翻页把它们要回来。
+  const folded = res.page.folded?.reduce((sum, entry) => sum + entry.count, 0) ?? 0;
   if (!res.items.length) {
     return answer([`# ${title}`, "", ...profileLines, `${WINDOW_ZH[q.window]}没有符合条件的${scope}。`], null, [
       "如实告诉用户这段时间没有；可以换成 window=7d 或 mode=all 再查一次。",
@@ -129,14 +131,18 @@ export function latestAnswer(res: V1ItemsResult, q: LatestQuery, profile?: Profi
     ]);
   }
   const more = res.page.hasMore ? (q.limit < 30 ? "后面还有，调大 limit（最多 30）可以多看。" : "后面还有，范围更大时请缩小到某个分类或关键词。") : "";
-  return answer([`# ${title}`, "", ...profileLines, `${res.items.length} 条，从新到旧，时间为北京时间。${more}`], itemLines(res.items, presentation), hintsForMcp(briefHints(presentation.mcp), presentation));
+  const foldedNote = folded > 0
+    ? `同一来源同一天批量发布的常规漏洞另有 ${folded} 条已折叠（保留高分与在野利用的条目），调大 limit 也不会展开；要逐条看请改用带关键词的搜索。`
+    : "";
+  return answer([`# ${title}`, "", ...profileLines, `${res.items.length} 条，从新到旧，时间为北京时间。${more}${foldedNote}`], itemLines(res.items, presentation), hintsForMcp(briefHints(presentation.mcp), presentation));
 }
 
 /** Editorial picks first; only when they have nothing is the whole public pool searched (as MCP always did). */
-export async function searchItems(q: string, window: AgentWindow, cat: PublicApiCategoryKey | readonly PublicApiCategoryKey[] | null, limit: number, load = v1Items, relevance: readonly string[] | null = null) {
+export async function searchItems(q: string, window: AgentWindow, cat: PublicApiCategoryKey | readonly PublicApiCategoryKey[] | null, limit: number, load = v1Items, relevance: readonly string[] | null = null, eventLevel = false) {
   if (/[\u0000-\u001f\u007f]/u.test(q)) throw new Error("search query contains control characters");
   const categories = cat === null ? null : Array.isArray(cat) ? [...cat] : [cat as PublicApiCategoryKey];
-  const query = (mode: "selected" | "all") => ({ mode, window, by: "timeline" as const, categories, industryRelevance: relevance, q, limit, cursor: null });
+  // eventLevel 只由 MCP 的列表/搜索打开：同一事件只出一条代表（v1.ts）。
+  const query = (mode: "selected" | "all") => ({ mode, window, by: "timeline" as const, categories, industryRelevance: relevance, q, limit, cursor: null, eventLevel });
   const picks = await load(query("selected"));
   if (picks.items.length) return { res: picks, expanded: false };
   return { res: await load(query("all")), expanded: true };

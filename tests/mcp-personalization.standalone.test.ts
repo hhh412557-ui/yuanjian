@@ -64,6 +64,40 @@ test("profile results stay first and supplement all-public results when sparse",
   });
 });
 
+// 实测缺陷：get_latest 文案写「从新到旧」，画像 2 条 + 补足 3 条拼出来的顺序是
+// 12-09 08:00 → 12-08 22:20 → 12-09 09:05 → 08:20 → 02:00，读者一眼看出不对。
+test("profile items and supplements come back in strict time order", () => {
+  const merged = mergeProfileItems(
+    [
+      { id: "profile-1", publishedAt: "2026-12-09T08:00:00+08:00" },
+      { id: "profile-2", publishedAt: "2026-12-08T22:20:00+08:00" },
+    ],
+    [
+      { id: "profile-2", publishedAt: "2026-12-08T22:20:00+08:00" },
+      { id: "public-1", publishedAt: "2026-12-09T09:05:00+08:00" },
+      { id: "public-2", publishedAt: "2026-12-09T08:20:00+08:00" },
+      { id: "public-3", publishedAt: "2026-12-09T02:00:00+08:00" },
+    ],
+    5,
+  );
+  assert.deepEqual(merged.items.map((item) => item.id), ["public-1", "public-2", "profile-1", "public-3", "profile-2"]);
+  const times = merged.items.map((item) => Date.parse(item.publishedAt ?? ""));
+  for (let index = 1; index < times.length; index++) assert.ok(times[index - 1]! >= times[index]!, "严格按时间倒序");
+  // 排序只改展示顺序，统计口径不变。
+  assert.equal(merged.matched, 2);
+  assert.equal(merged.supplemented, 3);
+  assert.equal(merged.relaxed, true);
+});
+
+test("an item without a publication time falls back to its discovery time", () => {
+  const merged = mergeProfileItems(
+    [{ id: "undated", publishedAt: null, discoveredAt: "2026-12-09T10:00:00+08:00" }],
+    [{ id: "published", publishedAt: "2026-12-09T09:00:00+08:00" }],
+    2,
+  );
+  assert.deepEqual(merged.items.map((item) => item.id), ["undated", "published"]);
+});
+
 test("v1 cache keys isolate category sets and normalize their order", () => {
   const base = { mode: "selected" as const, window: "24h" as const, by: "timeline" as const, q: null, limit: 10, cursor: null };
   const aiThenSecurity = v1ItemsCacheKey({ ...base, categories: ["ai-products", "vulnerability"] });

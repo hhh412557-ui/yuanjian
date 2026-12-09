@@ -49,7 +49,15 @@ export function profileAnswerLine(context: ProfileAnswerContext): string[] {
   ];
 }
 
-export function mergeProfileItems<T extends { id: string }>(profileItems: T[], allItems: T[], limit: number) {
+/**
+ * 画像命中在前、补足在后地凑够 limit 条，最后统一按时间倒序返回：工具文案写的是「从新到旧」，
+ * 拼接出来的顺序（画像 2 条 + 补足 3 条）会变成 12-09、12-08、12-09……，读者一眼就看出来不对。
+ * 排序只改展示顺序，matched / relaxed / supplemented 仍是拼接时的统计口径。
+ * 没有时间字段的条目（热点榜等）时间视作 0，稳定排序保持原顺序。
+ */
+export function mergeProfileItems<T extends { id: string; publishedAt?: string | null; discoveredAt?: string | null }>(
+  profileItems: T[], allItems: T[], limit: number,
+) {
   const seen = new Set<string>();
   const items: T[] = [];
   for (const item of [...profileItems, ...allItems]) {
@@ -58,7 +66,11 @@ export function mergeProfileItems<T extends { id: string }>(profileItems: T[], a
     items.push(item);
     if (items.length >= limit) break;
   }
+  const at = (item: T) => {
+    const value = Date.parse(item.publishedAt ?? item.discoveredAt ?? "");
+    return Number.isFinite(value) ? value : 0;
+  };
   const matched = Math.min(profileItems.length, limit);
   const relaxed = profileItems.length < 3;
-  return { items, matched, relaxed, supplemented: Math.max(0, items.length - matched) };
+  return { items: [...items].sort((a, b) => at(b) - at(a)), matched, relaxed, supplemented: Math.max(0, items.length - matched) };
 }

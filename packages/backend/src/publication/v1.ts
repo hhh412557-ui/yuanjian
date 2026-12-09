@@ -6,7 +6,8 @@ import { newShortId } from "../lib/ids.ts";
 import { publicCategoryKeys, API_ITEM_COLUMNS, API_ITEM_FROM, type ApiItemRow } from "./items.ts";
 import { industryProfileCondition } from "./industry-relevance.ts";
 import { listedCondition, seatedCondition } from "./scope.ts";
-import { publicMatchCondition, searchTerms, withSearchCapacity } from "./pool.ts";
+import { publicMatchCondition, searchGroups, withSearchCapacity } from "./pool.ts";
+import { planRoutineBatches } from "./list-guards.ts";
 import { sharedSearch } from "../lib/cache.ts";
 import { v1Payload, type V1ItemPayload } from "./publish.ts";
 import { itemUrl } from "./links.ts";
@@ -23,13 +24,24 @@ export interface V1ItemsQuery {
   q: string | null;
   limit: number;
   cursor: string | null;
+  /**
+   * 事件级视图：同一 fact_id 只出一条代表，并给同源同日批量常规条目设限额（MCP 列表打开它）。
+   * 不传时保持 JSON 接口「每条公开报道都出」的既有口径。
+   */
+  eventLevel?: boolean;
 }
 
 export interface V1ItemsResult {
   schemaVersion: 1;
   query: { mode: string; categories: PublicApiCategoryKey[] | null; window: string; q: string | null; by: string; ordering: string };
   items: V1ItemPayload[];
-  page: { count: number; hasMore: boolean; nextCursor: string | null };
+  page: {
+    count: number;
+    hasMore: boolean;
+    nextCursor: string | null;
+    /** 被护栏折叠、没有进入这一页的条目（同源同日批量常规漏洞），如实告诉调用方。 */
+    folded?: { kind: "routine-batch"; count: number }[];
+  };
 }
 
 export function rowToV1(row: ApiItemRow): V1ItemPayload {
@@ -49,7 +61,7 @@ function normalizeRelevance(relevance: readonly string[] | null | undefined): st
 }
 
 export function v1ItemsCacheKey(q: V1ItemsQuery): string {
-  return JSON.stringify([q.mode, q.window, q.by, normalizeCategories(q.categories), normalizeRelevance(q.industryRelevance), q.q, q.limit, q.cursor]);
+  return JSON.stringify([q.mode, q.window, q.by, normalizeCategories(q.categories), normalizeRelevance(q.industryRelevance), q.q, q.limit, q.cursor, q.eventLevel === true]);
 }
 
 /** Search callers across HTTP and tools share one read. */
@@ -67,17 +79,19 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
   const binding = queryBinding({ m: query.mode, w: query.window, b: query.by, c: categories, r: relevance, q: query.q });
   // by=timeline is the site's own order: a selected item at its reading-group anchor, anything else at its timeline time.
   const sortCol = query.by === "published" ? sql`coalesce(p.published_at, p.discovered_at)` : query.mode === "selected" ? sql`p.sort_at` : sql`p.timeline_at`;
-  let after: { a: number; i: string } | null = null;
+  let cursorAfter: { a: number; i: string } | null = null;
   if (query.cursor) {
     const c = decodeCursor<{ a: number; i: string; c: string }>("it3", query.cursor);
     if (c.c !== binding || !Number.isSafeInteger(c.a) || !Number.isFinite(new Date(c.a).getTime())
       || typeof c.i !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(c.i)) throw new InvalidCursorError("cursor does not belong to this query");
     // The rolling window slid past the anchor: tell the client instead of returning an empty page.
     if (windowStart && c.a < windowStart.getTime()) throw new InvalidCursorError("the rolling window moved past this cursor");
-    after = { a: c.a, i: c.i };
+    cursorAfter = { a: c.a, i: c.i };
   }
   const scope = query.mode === "selected" ? seatedCondition(now) : listedCondition(now);
-  const terms = query.q ? searchTerms(query.q) : [];
+  const groups = query.q ? searchGroups(query.q) : [];
+  // 关键词列表本身已经很窄，不做批量限额；无关键词的列表才需要防同源刷屏（list-guards.ts）。
+  const keywords = groups.length > 0;
   // 行业主题的内容 category 常是 current-affairs/null，不能靠粗颗粒 category 命中；
   // 与 categories 取并集，既让关务/石化按自己的相关性档拿到内容，也不影响混合主题里的其余方向。
   const categoryFilter = (() => {
@@ -91,17 +105,82 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
     ? categoryFilter ? sql`AND (${categoryFilter} OR ${relevanceFilter})` : sql`AND ${relevanceFilter}`
     : categoryFilter ? sql`AND ${categoryFilter}` : sql``;
 
-  const run = (db: Db) => db<(ApiItemRow & { sort_at: Date })[]>`
-    SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
-    WHERE ${scope} ${topicFilter} ${publicMatchCondition(terms)}
-      AND ${sortCol} <= ${now} ${windowStart ? sql`AND ${sortCol} >= ${windowStart}` : sql``}
-      ${after ? sql`AND (${sortCol}, p.article_id) < (${new Date(after.a)}, ${after.i})` : sql``}
-    ORDER BY ${sortCol} DESC, p.article_id DESC
-    LIMIT ${query.limit + 1}`;
-  const rows = terms.length ? await withSearchCapacity(run) : await run(sql);
+  // 事件级视图（MCP 列表用）：同一 fact_id 只出一条代表，并给同源同日批量常规漏洞设限额。
+  // JSON 接口（/api/v1/items、同步）保持「每条公开报道都出」的既有口径，不打开这个开关。
+  const eventLevel = query.eventLevel === true;
+  // 一条事件只出一条：同一 fact_id 的多篇报道取「分最高、最新」的那篇作代表（没有 fact_id 的条目
+  // 各自成行）。去重放在游标过滤之前，翻页时才不会把同一事件的另一篇报道当成新条目再发一次；
+  // 窗口本身有上下界（24h/7d/…），去重只在这个窗口内排序。
+  const factKey = sql`CASE WHEN p.fact_id IS NOT NULL THEN 'f' || p.fact_id::text ELSE 'a' || p.article_id END`;
+  const windowSql = sql`AND ${sortCol} <= ${now} ${windowStart ? sql`AND ${sortCol} >= ${windowStart}` : sql``}`;
+  const cursorSql = (after: { a: number; i: string } | null) => after
+    ? sql`AND (${sortCol}, p.article_id) < (${new Date(after.a)}, ${after.i})`
+    : sql``;
+  const baseWhere = sql`${scope} ${topicFilter} ${publicMatchCondition(groups)} ${windowSql}`;
 
-  const page = rows.slice(0, query.limit);
-  const hasMore = rows.length > query.limit;
+  // 事件级：先在窗口内选出每个事件的一行，再按游标分页。游标过滤必须排在去重之后，否则同一事件
+  // 的另一篇报道会在下一页变成「新条目」。
+  const eventPage = (db: Db, after: { a: number; i: string } | null, size: number) => db<(ApiItemRow & { sort_at: Date; source_id: string })[]>`
+    WITH events AS MATERIALIZED (
+      SELECT DISTINCT ON (${factKey}) p.article_id, ${sortCol} AS sort_at ${API_ITEM_FROM}
+      WHERE ${baseWhere}
+      ORDER BY ${factKey}, p.score DESC NULLS LAST, ${sortCol} DESC, p.article_id DESC
+    ), page AS MATERIALIZED (
+      SELECT article_id, sort_at FROM events
+      ${after ? sql`WHERE (sort_at, article_id) < (${new Date(after.a)}, ${after.i})` : sql``}
+      ORDER BY sort_at DESC, article_id DESC
+      LIMIT ${size})
+    SELECT ${API_ITEM_COLUMNS}, page.sort_at, p.source_id ${API_ITEM_FROM}
+    JOIN page ON page.article_id = p.article_id
+    ORDER BY page.sort_at DESC, page.article_id DESC`;
+
+  // 逐条出：直接按索引顺序取，不去重、不排序整个窗口（公开 JSON 接口与同步的既有计划）。
+  const plainPage = (db: Db, after: { a: number; i: string } | null, size: number) => db<(ApiItemRow & { sort_at: Date; source_id: string })[]>`
+    SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at, p.source_id ${API_ITEM_FROM}
+    WHERE ${baseWhere} ${cursorSql(after)}
+    ORDER BY ${sortCol} DESC, p.article_id DESC
+    LIMIT ${size}`;
+
+  const fetchBatch = (db: Db, after: { a: number; i: string } | null, size: number) =>
+    eventLevel ? eventPage(db, after, size) : plainPage(db, after, size);
+
+  const run = async (db: Db) => {
+    // 折叠掉同源同日批量常规条目后一页可能凑不满，按游标继续往后取，最多三轮。
+    let after = cursorAfter;
+    let budget = new Map<string, number>();
+    const items: Array<ApiItemRow & { sort_at: Date; source_id: string }> = [];
+    let folded = 0;
+    let hasMore = false;
+    for (let round = 0; round < 3; round++) {
+      const batch = await fetchBatch(db, after, query.limit + 1);
+      if (!batch.length) {
+        hasMore = false;
+        break;
+      }
+      hasMore = batch.length > query.limit;
+      const plan = eventLevel && !keywords ? planRoutineBatches(batch.map((row) => ({
+        id: row.id, category: row.category, source_id: row.source_id, at: row.sort_at,
+        score: row.score === null ? null : Number(row.score), text: `${row.title} ${row.summary ?? ""}`,
+      })), budget) : null;
+      if (plan) budget = plan.budget;
+      for (let index = 0; index < batch.length; index++) {
+        if (plan && !plan.keep[index]) {
+          // 只数这一页真正越过的条目：排在最后一条之后的折叠留给下一页再说。
+          if (items.length < query.limit) folded += 1;
+          continue;
+        }
+        items.push(batch[index]!);
+        if (items.length === query.limit) break;
+      }
+      const lastRow = batch[batch.length - 1]!;
+      after = { a: lastRow.sort_at.getTime(), i: lastRow.id };
+      if (items.length >= query.limit || !hasMore) break;
+    }
+    return { items, folded, hasMore };
+  };
+
+  const loaded = keywords ? await withSearchCapacity(run) : await run(sql);
+  const page = loaded.items;
   const last = page[page.length - 1];
   return {
     schemaVersion: 1,
@@ -112,8 +191,9 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
     items: page.map(rowToV1),
     page: {
       count: page.length,
-      hasMore,
-      nextCursor: hasMore && last ? encodeCursor("it3", { a: last.sort_at.getTime(), i: last.id, c: binding }) : null,
+      hasMore: loaded.hasMore,
+      nextCursor: loaded.hasMore && last ? encodeCursor("it3", { a: last.sort_at.getTime(), i: last.id, c: binding }) : null,
+      ...(loaded.folded > 0 ? { folded: [{ kind: "routine-batch" as const, count: loaded.folded }] } : {}),
     },
   };
 }

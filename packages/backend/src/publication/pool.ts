@@ -54,21 +54,89 @@ export async function withSearchCapacity<T>(fn: (db: Db) => Promise<T>): Promise
   }
 }
 
-/** Search terms: whitespace separated, lower-cased, LIKE metacharacters escaped. */
-export function searchTerms(q: string): string[] {
-  return q
-    .toLowerCase()
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter(Boolean)
-    .slice(0, 6)
-    .map((t) => t.replace(/[\\%_]/g, (m) => `\\${m}`));
+/**
+ * 安全/AI 领域里同一件事的常见叫法。组内是「或」（命中任一种写法即可），组间仍是「与」：
+ * 搜「AI安全」既命中写「AI 安全」的，也命中写「大模型安全」的，但不会把只讲 AI、不讲安全的拉进来。
+ * 只收真正通用的叫法；专有名词（DeepSeek、CVE 编号）不挂组，保持精确。
+ */
+const SYNONYMS: readonly (readonly string[])[] = [
+  ["ai", "大模型", "llm", "智能体", "agent"],
+  ["越狱", "绕过防护", "提示注入", "jailbreak"],
+  ["勒索", "ransomware", "勒索软件", "勒索病毒"],
+];
+
+/** 中文复合词常见的尾巴：切掉它，剩下的仍是一个可检索的词。 */
+const CJK_TAILS = ["安全", "漏洞", "攻击", "事件", "治理", "监管", "法规", "政策", "风险", "合规", "威胁", "防御"];
+/** 中文复合词常见的词头（含同义词组里的写法，避免组名被拆散）。 */
+const CJK_HEADS = ["大模型", "模型安全", "网络安全", "数据安全", "人工智能", "生成式", "开源模型", "提示注入", "智能体", "勒索软件", "勒索病毒"];
+
+const CJK_RUN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+const ASCII_RUN = /[a-z0-9]/;
+/** 编号/版本号：CVE-2026-145693、GPT-6.2、gpt-4o-mini 整段保留。 */
+const SEGMENT = /[a-z0-9]+(?:[._-][a-z0-9]+)*|[\u3400-\u9fff]+/g;
+
+const MAX_GROUPS = 6;
+
+/** 「大模型安全」→ 大模型 + 安全；「元宇宙监管」→ 元宇宙 + 监管。没有可拆的词就原样返回。 */
+function splitCjk(token: string): string[] {
+  // 本身就是一个完整的主题词（网络安全、数据安全、大模型…）时不拆：拆开只会把「网络」和「安全」
+  // 分别放行，把无关条目也带进来。
+  if (CJK_HEADS.includes(token) || SYNONYMS.some((group) => group.includes(token))) return [token];
+  const head = CJK_HEADS.find((h) => token.startsWith(h) && token.length > h.length);
+  if (head) return [head, ...splitCjk(token.slice(head.length))];
+  const tail = CJK_TAILS.find((t) => token.endsWith(t) && token.length > t.length + 1);
+  if (tail) return [...splitCjk(token.slice(0, -tail.length)), tail];
+  return [token];
 }
 
-/** Default search: subject, title or summary match (search_text), newest first. */
-export function directMatchCondition(terms: string[]) {
-  if (terms.length === 0) return sql``;
-  return terms.reduce((acc, t) => sql`${acc} AND p.search_text LIKE ${"%" + t + "%"}`, sql``);
+/** 一段文字切成可检索的词：中文按复合词拆，中英混写按字符类别断开，其余原样。 */
+function segmentsOf(token: string): string[] {
+  if (!CJK_RUN.test(token)) return [token];
+  const runs = ASCII_RUN.test(token) ? (token.match(SEGMENT) ?? [token]) : [token];
+  return runs.flatMap((run) => (CJK_RUN.test(run) ? splitCjk(run) : [run]));
+}
+
+/** 一个词的同义词组；专有名词只有它自己。中文按包含关系认组（「反勒索」也算勒索）。 */
+function synonymsOf(term: string): readonly string[] {
+  const exact = SYNONYMS.find((group) => group.includes(term));
+  if (exact) return exact;
+  if (!CJK_RUN.test(term)) return [term];
+  return SYNONYMS.find((group) => group.some((alias) => alias.length >= 2 && CJK_RUN.test(alias) && term.includes(alias))) ?? [term];
+}
+
+const escapeLike = (term: string) => term.replace(/[\\%_]/g, (m) => `\\${m}`);
+
+/**
+ * 检索词组：外层是必须同时命中的组（空白分隔、复合词拆开的各段），内层是同一条目的不同叫法。
+ * LIKE 元字符在这里统一转义，拼 SQL 的一方直接当字面量用。
+ */
+export function searchGroups(q: string): string[][] {
+  const groups: string[][] = [];
+  for (const token of q.toLowerCase().split(/\s+/).map((t) => t.trim()).filter(Boolean)) {
+    for (const segment of segmentsOf(token)) {
+      const group = synonymsOf(segment);
+      if (groups.some((seen) => seen[0] === group[0])) continue;
+      groups.push([...group]);
+      if (groups.length === MAX_GROUPS) return groups.map((g) => g.map(escapeLike));
+    }
+  }
+  return groups.map((g) => g.map(escapeLike));
+}
+
+/** 所有叫法摊平：只用于相关度打分，判断是否命中要用组（searchGroups）。 */
+export function searchTerms(q: string): string[] {
+  return [...new Set(searchGroups(q).flat())];
+}
+
+/** 组内任意一种叫法命中这一列。 */
+function anyLike(column: ReturnType<typeof sql>, group: readonly string[]) {
+  return group.map((t) => sql`${column} LIKE ${"%" + t + "%"}`).reduce((left, right) => sql`${left} OR ${right}`);
+}
+
+/** 默认搜索：subject、标题或摘要命中（search_text），从新到旧。组间按「与」拼接。 */
+export function directMatchCondition(groups: readonly string[][]) {
+  if (groups.length === 0) return sql``;
+  return groups.reduce((acc, group) => sql`${acc} AND (${anyLike(sql`p.search_text`, group)})`, sql``);
 }
 
 const normalizeAlias = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
@@ -91,13 +159,13 @@ function queryEntityTag(q: string): string | null {
  * body whose full text may be shown, as the API documents it ("title / Chinese title / Chinese summary
  * / body"). Results stay in time order.
  */
-export function publicMatchCondition(terms: string[]) {
-  if (terms.length === 0) return sql``;
+export function publicMatchCondition(groups: readonly string[][]) {
+  if (groups.length === 0) return sql``;
   // Keep the body lookup correlated to the time-ordered candidates. Without OFFSET 0, PostgreSQL
   // may hash every matching body in pool_search before serving even the first 40 recent items.
-  return terms.reduce(
-    (acc, t) => sql`${acc} AND (p.search_text LIKE ${"%" + t + "%"} OR EXISTS (
-      SELECT 1 FROM pool_search ps WHERE ps.article_id = p.article_id AND ps.body LIKE ${"%" + t + "%"} OFFSET 0))`,
+  return groups.reduce(
+    (acc, group) => sql`${acc} AND (${anyLike(sql`p.search_text`, group)} OR EXISTS (
+      SELECT 1 FROM pool_search ps WHERE ps.article_id = p.article_id AND (${anyLike(sql`ps.body`, group)}) OFFSET 0))`,
     sql``,
   );
 }
@@ -143,6 +211,8 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const page = Math.min(Math.max(query.page ?? 1, 1), POOL_MAX_PAGES);
   const q = query.q?.trim() || null;
   const tab = q && query.tab === "relevance" ? "relevance" : "time";
+  const groups = q ? searchGroups(q) : [];
+  // 同义词只用于打分（命中任一种叫法都加分）；是否命中由组决定。
   const terms = q ? searchTerms(q) : [];
   const entityTag = q ? queryEntityTag(q) : null;
   const filters = sql`${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)}`;
@@ -173,19 +243,22 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       // For an unfiltered trigram search, match each indexed field separately. OR across fields
       // can make PostgreSQL scan every toasted body instead. Keep other searches inline so short
       // terms, additional terms and selective publication filters retain their existing plans.
-      const splitFields = terms.length === 1 && /[\p{L}\p{N}]{3}/u.test(terms[0]!)
+      const splitFields = groups.length === 1 && groups[0]!.length === 1 && /[\p{L}\p{N}]{3}/u.test(groups[0]![0]!)
         && (!query.channel || query.channel === "all") && !query.category && !query.tag;
       const partScore = terms.reduce(
         (acc, t) => sql`${acc} + (CASE WHEN ${like(sql`ps.direct`, t)} THEN 3 ELSE 0 END) + (CASE WHEN ${like(sql`ps.body`, t)} THEN 1 ELSE 0 END)`,
         sql`0`,
       );
       const titleScore = terms.reduce((acc, t) => sql`${acc} + (CASE WHEN ${like(sql`lower(p.title)`, t)} THEN 6 ELSE 0 END)`, sql`0`);
-      const anyMatch = terms.reduce((acc, t) => sql`${acc} AND (${like(sql`ps.direct`, t)} OR ${like(sql`ps.body`, t)})`, sql`TRUE`);
+      const anyMatch = groups.reduce(
+        (acc, group) => sql`${acc} AND (${group.map((t) => sql`(${like(sql`ps.direct`, t)} OR ${like(sql`ps.body`, t)})`).reduce((left, right) => sql`${left} OR ${right}`)})`,
+        sql`TRUE`,
+      );
       const matches = splitFields ? sql`
         SELECT coalesce(d.article_id, b.article_id) AS article_id,
           (CASE WHEN d.article_id IS NOT NULL THEN 3 ELSE 0 END) + (CASE WHEN b.article_id IS NOT NULL THEN 1 ELSE 0 END) AS part
-        FROM (SELECT article_id FROM pool_search WHERE direct LIKE ${"%" + terms[0]! + "%"}) d
-        FULL JOIN (SELECT article_id FROM pool_search WHERE body LIKE ${"%" + terms[0]! + "%"}) b ON b.article_id = d.article_id`
+        FROM (SELECT article_id FROM pool_search WHERE direct LIKE ${"%" + groups[0]![0]! + "%"}) d
+        FULL JOIN (SELECT article_id FROM pool_search WHERE body LIKE ${"%" + groups[0]![0]! + "%"}) b ON b.article_id = d.article_id`
         : sql`SELECT ps.article_id, (${partScore}) AS part FROM pool_search ps WHERE ${anyMatch}`;
       type RankedRow = Omit<ItemRow, "id"> & { id: string | null; rel: number; total: number };
       // A query naming a company also takes the articles about it, ranked first.
@@ -214,11 +287,14 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     // search rows, where one- and two-character terms scan a small table instead of every item.
     const rows = await db<ItemRow[]>`
       WITH page AS (
-        SELECT p.article_id FROM publications p WHERE ${listedCondition(now)} ${filters} ${matchOrSubject(directMatchCondition(terms))}
+        SELECT p.article_id FROM publications p WHERE ${listedCondition(now)} ${filters} ${matchOrSubject(directMatchCondition(groups))}
         ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
       SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
       ORDER BY p.timeline_at DESC, p.article_id DESC`;
-    const direct = terms.reduce((acc, t) => sql`${acc} AND ${like(sql`ps.direct`, t)}`, sql``);
+    const direct = groups.reduce(
+      (acc, group) => sql`${acc} AND (${group.map((t) => like(sql`ps.direct`, t)).reduce((left, right) => sql`${left} OR ${right}`)})`,
+      sql``,
+    );
     const { n } = one(await db<{ n: number }[]>`
       SELECT count(*) AS n FROM (SELECT 1 FROM pool_search ps JOIN publications p ON p.article_id = ps.article_id
         WHERE ${listedCondition(now)} ${filters} ${matchOrSubject(direct)} LIMIT ${cap}) t`);
