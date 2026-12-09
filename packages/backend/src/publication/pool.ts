@@ -57,18 +57,33 @@ export async function withSearchCapacity<T>(fn: (db: Db) => Promise<T>): Promise
 /**
  * 安全/AI 领域里同一件事的常见叫法。组内是「或」（命中任一种写法即可），组间仍是「与」：
  * 搜「AI安全」既命中写「AI 安全」的，也命中写「大模型安全」的，但不会把只讲 AI、不讲安全的拉进来。
- * 只收真正通用的叫法；专有名词（DeepSeek、CVE 编号）不挂组，保持精确。
+ * 只收真正通用的叫法；专有名词（DeepSeek、CVE 编号）不挂组，保持精确。实体自己的别名不写在这里，
+ * 由 entity_profiles 的 aliases 在查询时展开（见 expandSynonyms）。
  */
 const SYNONYMS: readonly (readonly string[])[] = [
   ["ai", "大模型", "llm", "智能体", "agent"],
   ["越狱", "绕过防护", "提示注入", "jailbreak"],
   ["勒索", "ransomware", "勒索软件", "勒索病毒"],
+  // 漏洞与攻击的常见同义写法。
+  ["零日", "zero-day", "0day"],
+  ["供应链攻击", "supply chain attack", "供应链投毒"],
+  ["远程代码执行", "rce", "remote code execution"],
+  ["拒绝服务", "ddos", "denial of service"],
+  ["钓鱼", "phishing", "钓鱼邮件"],
+  ["僵尸网络", "botnet"],
+  ["后门", "backdoor"],
+  ["提权", "privilege escalation"],
+  ["数据泄露", "data breach", "数据泄漏", "信息泄露"],
+  // AI 侧的口径。
+  ["多模态", "multimodal"],
+  ["微调", "fine-tuning", "finetune"],
+  ["推理", "inference"],
 ];
 
 /** 中文复合词常见的尾巴：切掉它，剩下的仍是一个可检索的词。 */
 const CJK_TAILS = ["安全", "漏洞", "攻击", "事件", "治理", "监管", "法规", "政策", "风险", "合规", "威胁", "防御"];
 /** 中文复合词常见的词头（含同义词组里的写法，避免组名被拆散）。 */
-const CJK_HEADS = ["大模型", "模型安全", "网络安全", "数据安全", "人工智能", "生成式", "开源模型", "提示注入", "智能体", "勒索软件", "勒索病毒"];
+const CJK_HEADS = ["大模型", "模型安全", "网络安全", "数据安全", "人工智能", "生成式", "开源模型", "提示注入", "智能体", "勒索软件", "勒索病毒", "供应链攻击", "远程代码执行", "拒绝服务", "数据泄露", "钓鱼邮件", "僵尸网络"];
 
 const CJK_RUN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
 const ASCII_RUN = /[a-z0-9]/;
@@ -126,6 +141,57 @@ export function searchGroups(q: string): string[][] {
 /** 所有叫法摊平：只用于相关度打分，判断是否命中要用组（searchGroups）。 */
 export function searchTerms(q: string): string[] {
   return [...new Set(searchGroups(q).flat())];
+}
+
+const unescapeLike = (term: string) => term.replace(/\\([\\%_])/g, "$1");
+
+/**
+ * 实体名与别名的索引：一次读全表（八百多个实体，每个都带别名），进程内缓存一分钟。
+ * 搜索时用它把「官方全称」「中文名」换成同一实体的其他叫法。
+ */
+const entityAliases = cachedByKey<void, Map<string, string[]>>(
+  () => "entity-aliases",
+  async () => {
+    const rows = await sql<{ name: string; aliases: string[] | null }[]>`
+      SELECT name, aliases FROM entity_profiles WHERE merged_into IS NULL`;
+    const index = new Map<string, string[]>();
+    for (const row of rows) {
+      const names = new Set([row.name, ...(row.aliases ?? [])]
+        .map((name) => name.trim().toLowerCase())
+        .filter((name) => name.length >= 2));
+      // 同一个写法可能被两个实体共用（「中国」），两边的别名都算数。
+      for (const key of names) index.set(key, [...new Set([...(index.get(key) ?? []), ...names])]);
+    }
+    return index;
+  },
+  { freshMs: 60_000, maxStaleMs: 300_000, maxKeys: 1 },
+);
+
+/**
+ * 把每个检索词换成它所属实体的全部叫法（仍在组内「或」）。实测：`字节跳动` 7 条、`ByteDance` 0 条；
+ * `国家电网` 1 条、`国家电网公司` 0 条——库里明明有，换个叫法就搜不到。别名只补召回，精确词（DeepSeek、
+ * CVE 编号）不在实体表里，不受影响。
+ */
+export function applyEntityAliases(groups: readonly string[][], index: ReadonlyMap<string, readonly string[]>): string[][] {
+  if (!groups.length || index.size === 0) return groups.map((group) => [...group]);
+  return groups.map((group) => {
+    const aliases = index.get(unescapeLike(group[0]!));
+    if (!aliases?.length) return [...group];
+    const merged = new Set(group);
+    // 组内最多再补 6 个叫法：再多也换不来召回，只会把 SQL 撑长。
+    for (const alias of aliases.slice(0, 6)) merged.add(escapeLike(alias));
+    return [...merged];
+  });
+}
+
+/** 带缓存的版本：读不到实体表就用原样的组，搜索不因为这一步失败。 */
+export async function expandSynonyms(groups: readonly string[][]): Promise<string[][]> {
+  if (!groups.length) return groups.map((group) => [...group]);
+  try {
+    return applyEntityAliases(groups, await entityAliases());
+  } catch {
+    return groups.map((group) => [...group]);
+  }
 }
 
 /** 组内任意一种叫法命中这一列。 */
@@ -211,7 +277,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const page = Math.min(Math.max(query.page ?? 1, 1), POOL_MAX_PAGES);
   const q = query.q?.trim() || null;
   const tab = q && query.tab === "relevance" ? "relevance" : "time";
-  const groups = q ? searchGroups(q) : [];
+  const groups = q ? await expandSynonyms(searchGroups(q)) : [];
   // 同义词只用于打分（命中任一种叫法都加分）；是否命中由组决定。
   const terms = q ? searchTerms(q) : [];
   const entityTag = q ? queryEntityTag(q) : null;

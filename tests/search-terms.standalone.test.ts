@@ -3,7 +3,7 @@
 // `jailbreak`/`提示注入` 也没串起来。这里锁住切分与同义词组的结果，同时守住精确词不被拆碎。
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { directMatchCondition, searchGroups, searchTerms } from "@yuanjian/backend/publication/pool";
+import { applyEntityAliases, directMatchCondition, searchGroups, searchTerms } from "@yuanjian/backend/publication/pool";
 
 const AI = ["ai", "大模型", "llm", "智能体", "agent"];
 const JAILBREAK = ["越狱", "绕过防护", "提示注入", "jailbreak"];
@@ -20,6 +20,14 @@ test("「大模型安全」拆成主题词与尾巴：大模型（及其同类�
 test("「越狱」扩成同义词组：越狱 / 绕过防护 / 提示注入 / jailbreak 任一命中即可", () => {
   assert.deepEqual(searchGroups("越狱"), [JAILBREAK]);
   assert.deepEqual(searchGroups("jailbreak"), [JAILBREAK], "反过来用英文搜也落到同一组");
+});
+
+test("衍生词也挂进同义词组：零日/供应链攻击/远程代码执行/数据泄露", () => {
+  assert.deepEqual(searchGroups("零日"), [["零日", "zero-day", "0day"]]);
+  assert.deepEqual(searchGroups("供应链攻击"), [["供应链攻击", "supply chain attack", "供应链投毒"]]);
+  assert.deepEqual(searchGroups("远程代码执行"), [["远程代码执行", "rce", "remote code execution"]]);
+  assert.deepEqual(searchGroups("数据泄露"), [["数据泄露", "data breach", "数据泄漏", "信息泄露"]]);
+  assert.deepEqual(searchGroups("DDOS"), [["拒绝服务", "ddos", "denial of service"]], "英文缩写也落到同一组");
 });
 
 test("「勒索」与 ransomware 互通，中文复合词也认得出", () => {
@@ -46,6 +54,19 @@ test("LIKE 元字符统一转义，同义词摊平后用于打分", () => {
   assert.deepEqual(searchGroups("100%_x"), [["100\\%\\_x"]]);
   assert.deepEqual(searchTerms("AI安全"), [...AI, "安全"]);
   assert.deepEqual(searchTerms("越狱"), JAILBREAK);
+});
+
+test("实体别名把官方全称与另一种写法接上（字节跳动 ⇄ ByteDance、国家电网公司 ⇄ 国家电网）", () => {
+  const index = new Map<string, readonly string[]>([
+    ["字节跳动", ["字节跳动", "bytedance"]],
+    ["bytedance", ["字节跳动", "bytedance"]],
+    ["国家电网公司", ["国家电网", "国家电网公司"]],
+  ]);
+  assert.deepEqual(applyEntityAliases([["字节跳动"]], index), [["字节跳动", "bytedance"]]);
+  assert.deepEqual(applyEntityAliases([["国家电网公司"]], index), [["国家电网公司", "国家电网"]]);
+  assert.deepEqual(applyEntityAliases([["ai", "大模型"], ["安全"]], index), [["ai", "大模型"], ["安全"]], "不在实体表里的词原样保留");
+  assert.deepEqual(applyEntityAliases([["字节跳动"], ["财报"]], index), [["字节跳动", "bytedance"], ["财报"]]);
+  assert.deepEqual(applyEntityAliases([["k"]], new Map([["k", ["k", "a_b"]]])), [["k", "a\\_b"]], "补进来的叫法同样做 LIKE 转义");
 });
 
 test("组间是与、组内是或：两句都要命中，任一种叫法即可", () => {

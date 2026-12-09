@@ -6,7 +6,7 @@ import { newShortId } from "../lib/ids.ts";
 import { publicCategoryKeys, API_ITEM_COLUMNS, API_ITEM_FROM, type ApiItemRow } from "./items.ts";
 import { industryProfileCondition } from "./industry-relevance.ts";
 import { listedCondition, seatedCondition } from "./scope.ts";
-import { publicMatchCondition, searchGroups, withSearchCapacity } from "./pool.ts";
+import { expandSynonyms, publicMatchCondition, searchGroups, withSearchCapacity } from "./pool.ts";
 import { planRoutineBatches } from "./list-guards.ts";
 import { sharedSearch } from "../lib/cache.ts";
 import { v1Payload, type V1ItemPayload } from "./publish.ts";
@@ -89,7 +89,8 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
     cursorAfter = { a: c.a, i: c.i };
   }
   const scope = query.mode === "selected" ? seatedCondition(now) : listedCondition(now);
-  const groups = query.q ? searchGroups(query.q) : [];
+  // 检索词先做同义词/实体别名扩展：字节跳动 ⇄ ByteDance、国家电网公司 ⇄ 国家电网。
+  const groups = query.q ? await expandSynonyms(searchGroups(query.q)) : [];
   // 关键词列表本身已经很窄，不做批量限额；无关键词的列表才需要防同源刷屏（list-guards.ts）。
   const keywords = groups.length > 0;
   // 行业主题的内容 category 常是 current-affairs/null，不能靠粗颗粒 category 命中；
