@@ -122,6 +122,18 @@ function synonymsOf(term: string): readonly string[] {
 const escapeLike = (term: string) => term.replace(/[\\%_]/g, (m) => `\\${m}`);
 
 /**
+ * 机构名的通用后缀：库里一条事实写「国家电网有限公司」，另一条写「国家电网」，检索时写全称就漏。
+ * 去掉法律后缀后的主体（≥2 字）一起放进同一组「或」，中文机构名不用另建别名表。
+ */
+const LEGAL_SUFFIX = /(?:股份有限公司|有限责任公司|有限公司|公司|集团)$/u;
+
+export function nameVariants(term: string): string[] {
+  if (!CJK_RUN.test(term)) return [];
+  const stem = term.replace(LEGAL_SUFFIX, "").trim();
+  return stem.length >= 2 && stem !== term ? [stem] : [];
+}
+
+/**
  * 检索词组：外层是必须同时命中的组（空白分隔、复合词拆开的各段），内层是同一条目的不同叫法。
  * LIKE 元字符在这里统一转义，拼 SQL 的一方直接当字面量用。
  */
@@ -129,9 +141,9 @@ export function searchGroups(q: string): string[][] {
   const groups: string[][] = [];
   for (const token of q.toLowerCase().split(/\s+/).map((t) => t.trim()).filter(Boolean)) {
     for (const segment of segmentsOf(token)) {
-      const group = synonymsOf(segment);
+      const group = [...new Set([...synonymsOf(segment), ...nameVariants(segment)])];
       if (groups.some((seen) => seen[0] === group[0])) continue;
-      groups.push([...group]);
+      groups.push(group);
       if (groups.length === MAX_GROUPS) return groups.map((g) => g.map(escapeLike));
     }
   }

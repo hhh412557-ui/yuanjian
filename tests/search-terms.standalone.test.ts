@@ -56,6 +56,13 @@ test("LIKE 元字符统一转义，同义词摊平后用于打分", () => {
   assert.deepEqual(searchTerms("越狱"), JAILBREAK);
 });
 
+test("机构全称去掉法律后缀：国家电网公司 → 国家电网，中国石油集团 → 中国石油", () => {
+  assert.deepEqual(searchGroups("国家电网公司"), [["国家电网公司", "国家电网"]]);
+  assert.deepEqual(searchGroups("中国石油集团"), [["中国石油集团", "中国石油"]]);
+  assert.deepEqual(searchGroups("国家电网"), [["国家电网"]], "已经是简称的不再多一条");
+  assert.deepEqual(searchGroups("公司"), [["公司"]], "只剩后缀时不做替换");
+});
+
 test("实体别名把官方全称与另一种写法接上（字节跳动 ⇄ ByteDance、国家电网公司 ⇄ 国家电网）", () => {
   const index = new Map<string, readonly string[]>([
     ["字节跳动", ["字节跳动", "bytedance"]],
